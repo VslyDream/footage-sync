@@ -1,5 +1,5 @@
 "use strict";
-const P=require("./paths");
+const P=require("./paths"),Sort=require("./sort"),Decisions=require("./file-decisions");
 const timeline=c=>["append-footage","sequence-review","sequence-error"].includes(c.kind);
 const media=c=>["new-file","fragmented"].includes(c.kind);
 const needs=c=>Boolean(c.blocking)&&c.kind!=="unavailable";
@@ -15,7 +15,68 @@ function groups(changes,by="Type",batch={}) {
   const result=new Map();
   for(const c of changes){let folder=P.dirname(c.file?.path||c.path)||"Project root";if(["new-folder","folder-move"].includes(c.kind)){const link=batch.links?.find(l=>l.id===c.linkId),dir=batch.next?.[c.linkId]?.dirs?.find(d=>d.binPath===c.path);folder=dir?.path||(link&&c.path!==link.binPath&&P.within(c.path,link.binPath)?P.join(P.resolve(P.dirname(batch.projectPath),link.folderPath),P.relative(link.binPath,c.path)):c.path);}const name=by==="Folder"&&!timeline(c)?folder:category(c);if(!result.has(name))result.set(name,[]);result.get(name).push(c);}
   const order=["New files","New bins","Renamed and moved","Add new videos to timeline","Clip markers"];
-  return [...result].sort((a,b)=>by==="Type"?order.indexOf(a[0])-order.indexOf(b[0]):Number(a[0]==="Add new videos to timeline")-Number(b[0]==="Add new videos to timeline")||a[0].localeCompare(b[0])).map(([name,items])=>({name,items}));
+  // SPEC §20.3: files and folders alphabetically. The timeline group keeps its planned order.
+  return [...result].sort((a,b)=>by==="Type"?order.indexOf(a[0])-order.indexOf(b[0]):Number(a[0]==="Add new videos to timeline")-Number(b[0]==="Add new videos to timeline")||Sort.comparePaths(a[0],b[0])).map(([name,items])=>({name,items:name==="Add new videos to timeline"?items:sortChanges(items)}));
+}
+// Changes of one group: by folder (a folder before its subfolders), then by file name.
+function sortChanges(items) {
+  return [...items].sort((a,b)=>Sort.comparePaths(P.dirname(a.path)||"",P.dirname(b.path)||"")||Sort.compareText(P.basename(a.path),P.basename(b.path)));
+}
+// Folder sub-rows of an expanded group, alphabetically; "Timeline" keeps its place last.
+function folderRows(items) {
+  const folders=new Map();
+  for(const c of items){const name=timeline(c)?"Timeline":P.dirname(c.path)||"Project root";if(!folders.has(name))folders.set(name,[]);folders.get(name).push(c);}
+  return [...folders].sort((a,b)=>Number(a[0]==="Timeline")-Number(b[0]==="Timeline")||Sort.comparePaths(a[0],b[0])).map(([name,list])=>({name,items:name==="Timeline"?list:sortChanges(list)}));
+}
+// ---- Problems (SPEC §20.1): what every Needs-you row, warning and Skipped row offers. ----
+const PROBLEM_LABELS={"fragmented":"Fragmented MP4","media-error":"Damaged or unfinished video","scan-timeout":"Reading took too long","scan-error":"Could not be read","scan-slow":"Disk answered too slowly","marker-txt":"Marker TXT problem","marker-failure":"Marker TXT problem","folder-date":"No date in the folder name"};
+const problemLabel=kind=>PROBLEM_LABELS[kind]||"Problem";
+// The folder `Open folder` shows: the file's folder, or the folder itself when the
+// problem is about a whole folder. Bins (project paths) have no folder on disk.
+function problemFolder(item) {
+  const path=item?.txtPath||item?.path;
+  if(!path||!P.isAbsolute(path))return null;
+  return item.kind==="scan-slow"?P.clean(path):P.dirname(path);
+}
+// In-row choices [value,label]. "defer" is the local value of Skip; it is remembered as "skip".
+function problemOptions(c,group=false) {
+  if(c.kind==="fragmented")return [["original",group?"Import originals":"Import original"],["defer","Skip"]];
+  if(Decisions.pathProblem(c))return c.transient?[]:[["defer","Skip"]];
+  if(c.kind==="marker-choice")return (c.pendingMode?[c.pendingMode,"skip"]:["replace","append","skip"]).map(v=>[v,v==="replace"?"Replace":v==="append"?"Add to existing":"Skip TXT"]);
+  if(c.kind==="sequence-review")return [["retry","Append again"],["keep","Keep current sequence"]];
+  return [];
+}
+// A marker TXT error or a missing folder date: acknowledged with `Got it`.
+const warningOptions=w=>w?.decision&&!w.transient?[["acknowledged","Got it"]]:[];
+const byName=(a,b)=>Sort.compareText(P.basename(a.path||""),P.basename(b.path||""))||Sort.comparePaths(a.path||"",b.path||"");
+// Needs-you rows in display order. Several fragmented MP4 fold into one group row unless
+// `perFile`; the group stays first, every other row is alphabetical by file name.
+// A self-resolving wait (`still being written`) is only a footnote, never a row.
+function needsRows(changes=[],{perFile=false}={}) {
+  const open=changes.filter(c=>needs(c)&&!c.transient),fragments=open.filter(c=>c.kind==="fragmented").sort(byName);
+  const grouped=fragments.length>1&&!perFile;
+  const row=(items,group)=>{
+    const folders=[...new Set(items.map(problemFolder))];
+    return {id:group?"all":items[0].id,group,items,options:problemOptions(items[0],group),folder:folders.length===1?folders[0]:null};
+  };
+  return [...(grouped?[row(fragments,true)]:[]),...open.filter(c=>!grouped||c.kind!=="fragmented").sort(byName).map(c=>row([c],false))];
+}
+// Marker TXT and folder-date warnings, alphabetically, each with its options.
+function warningRows(batch={}) {
+  const list=[...(batch.warnings||[]).map(w=>({w,kind:"marker-txt"})),...(batch.sequenceWarnings||[]).map(w=>({w,kind:"folder-date"}))].filter(({w})=>w.path||w.txtPath);
+  return list.sort((a,b)=>byName({path:a.w.txtPath||a.w.path},{path:b.w.txtPath||b.w.path})).map(({w,kind},i)=>({id:"w"+i,kind,warning:w,name:P.basename(w.txtPath||w.path),options:warningOptions(w),folder:problemFolder(w)}));
+}
+// What a row action remembers (SPEC §20.1): every rememberable item of the row (a group row
+// covers all its files) with the stored decision, or nothing for a choice of this batch only.
+function rowDecision(items,value) {
+  const decision=value==="defer"?"skip":["original","acknowledged"].includes(value)?value:null;
+  const remember=decision?[].concat(items||[]).filter(c=>{const r=Decisions.ref(c);return Boolean(r)&&(decision!=="original"||r.kind==="fragmented")&&(decision!=="acknowledged"||!["fragmented",...Decisions.PATH_PROBLEMS].includes(r.kind));}):[];
+  return {decision:remember.length?decision:null,remember};
+}
+// Skipped (N): one row per remembered Skip / Got it, alphabetically by file name then folder.
+function skippedRows(list=[]) {
+  return list.map(s=>({...s,name:P.basename(s.path)||s.path,folder:P.dirname(s.path)||"",label:problemLabel(s.kind),openFolder:problemFolder(s)}))
+    .sort((a,b)=>Sort.compareText(a.name,b.name)||Sort.comparePaths(a.folder,b.folder)||Sort.compareText(a.kind,b.kind));
 }
 class ChangesState {
   constructor(){this.decisions=new Map();this.unchecked=new Set();this.expanded=new Set();this.groupBy="Type";this.scroll=0;this.indices=new WeakMap();}
@@ -66,4 +127,4 @@ class ChangesState {
     return {selected:selected.map(c=>c.id),decisions,options:{skipSequenceKeys},count:countChanges(selected),waiting:batch.changes.filter(c=>attention(c)&&!this.decision(c)).length};
   }
 }
-module.exports={ChangesState,changeKey,countChanges,summary,category,groups,timeline,media,needs,attention};
+module.exports={ChangesState,changeKey,countChanges,summary,category,groups,folderRows,sortChanges,timeline,media,needs,attention,problemLabel,problemFolder,problemOptions,warningOptions,needsRows,warningRows,rowDecision,skippedRows};

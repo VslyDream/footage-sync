@@ -100,6 +100,30 @@ async function main(){
   assert.equal(await page.evaluate(()=>fixture.c.data.ignored.some(r=>r.linkId==="preview"&&r.path==="D:/Motion/Outro/Assets")),true);
   await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
   await page.evaluate(()=>{const {c,ui}=fixture;c.busy=true;const {Progress}=load('./core/progress');c.operation=new Progress('Sync');c.operation.update('Importing media',{current:'D:/Media/c.mp4',completed:1,total:3});ui.status();});await page.locator(".process-card").waitFor();await capture("changes-syncing");assert.equal(await page.locator("#check-now").evaluate(el=>el.disabled),true);await click("close");
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  // v0.3 (SPEC §20.1): problem rows with Open folder / Ignore… / Skip / Got it, and Skipped (N).
+  const v03=path.resolve("artifacts/v0.3-acceptance/ui");fs.mkdirSync(v03,{recursive:true});
+  await page.evaluate(()=>{const {c,ui}=fixture,at=new Date().toISOString(),v={size:1,mtime:1};c.busy=false;c.operation=null;window.remembered=[];window.askedAgain=[];window.openResult={ok:false,reason:"The user declined to open the folder."};
+    c.batch.changes=[{id:"0",kind:"fragmented",path:"D:/Media/Day 01/A003_C010_1103XK.mp4",blocking:true,file:v},{id:"1",kind:"fragmented",path:"D:/Media/Day 01/A003_C002_1103XK.mp4",blocking:true,file:v},{id:"2",kind:"media-error",path:"D:/Media/Day 02/Broken clip with a very long name from the camera card 0001.mp4",blocking:true,file:v,message:"The MP4 header could not be read. The file may be damaged or still copying from the card."},{id:"3",kind:"conflict",path:"D:/Media/Day 01/dup.mp4",blocking:true,message:"Used by 2 project items. Remove the duplicate in Premiere, then check again."},{id:"4",kind:"new-file",path:"D:/Media/Day 10/c.mp4",file:{size:120000}},{id:"5",kind:"new-file",path:"D:/Media/Day 2/b.mp4",file:{size:120000}}];
+    c.batch.warnings=[{path:"D:/Media/interview.mp4",txtPath:"D:/Media/interview.txt",message:"Line 4: Invalid color index.",decision:{kind:"marker-txt",path:"D:/Media/interview.mp4",version:"1"}}];
+    c.batch.sequenceWarnings=[{path:"D:/Media/Selects/e.mp4",message:"No date in the folder name. Using folder name: Selects",decision:{kind:"folder-date",path:"D:/Media/Selects/e.mp4",version:"1:1:"}}];
+    c.batch.hasBlocking=true;
+    c.skippedFiles=()=>[{key:"fragmented|d:/media/day 03/a010.mp4",path:"D:/Media/Day 03/A010.mp4",kind:"fragmented",decision:"skip",at},{key:"media-error|d:/media/day 03/a2.mp4",path:"D:/Media/Day 03/A2.mp4",kind:"media-error",decision:"skip",at},{key:"folder-date|d:/media/selects/b.mp4",path:"D:/Media/Selects/b.mp4",kind:"folder-date",decision:"acknowledged",at:"2026-12-01T10:00:00Z"}];
+    c.rememberDecisions=async(batch,items,value)=>{window.remembered.push([items.length,value]);return true;};c.askAgain=async keys=>{window.askedAgain.push(keys??"all");return true;};
+    ui.status();});
+  await page.locator("#needs-block").waitFor();
+  for(const id of ["open-all","ignore-all","decision-all-defer","open-2","ignore-2","decision-2-defer","ignore-3","open-w0","ignore-w0","decision-w0-acknowledged","decision-w1-acknowledged","skipped-toggle"])assert.equal(await page.locator("dialog #"+id).count(),1,id);
+  assert.equal(await page.locator("dialog #ask-again-0").count(),0,"Skipped is collapsed by default");
+  await click("open-2");await page.getByText("Couldn't open the folder").waitFor();
+  assert.equal(await page.evaluate(()=>window.opened),"D:\\Media\\Day 02");
+  await click("decision-all-defer");assert.deepEqual(await page.evaluate(()=>window.remembered),[[2,"skip"]]);
+  await page.locator("dialog").screenshot({path:path.join(v03,"changes-needs-you.png")});captures.push("v0.3/changes-needs-you");
+  await click("skipped-toggle");await page.locator("dialog #ask-again-0").waitFor();
+  assert.deepEqual(await page.locator("dialog .decision-box").last().locator("strong").allTextContents(),["A2.mp4","A010.mp4","b.mp4"]);
+  await page.locator("#view-scroll").evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await page.locator("dialog").screenshot({path:path.join(v03,"changes-skipped.png")});captures.push("v0.3/changes-skipped");
+  await click("ask-again-all");assert.deepEqual(await page.evaluate(()=>window.askedAgain),["all"]);
+  await click("close");
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
  }catch(e){console.error(await page.evaluate(()=>({error:window.fixture?.c.error,text:document.querySelector('dialog')?.innerText})));await page.screenshot({path:path.join(out,"failure.png")});throw e;}finally{await browser.close();}
 }

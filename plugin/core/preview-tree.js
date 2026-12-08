@@ -1,5 +1,5 @@
 "use strict";
-const P = require("./paths");
+const P = require("./paths"), Sort = require("./sort");
 const {timeline, needs} = require("./changes-view");
 
 // Index disk folders separately from Premiere bin paths. Multiple disk branches
@@ -58,7 +58,9 @@ function previewTree(batch, preview) {
   }
   for (const path of preview.excluded || []) folder(path).excluded = true;
   function summarize(node) {
-    node.children.sort((a,b) => a.path.localeCompare(b.path));
+    // SPEC §20.3: subfolders (rendered before files) and files alphabetically.
+    node.children.sort((a,b) => Sort.comparePaths(a.path, b.path));
+    for (const list of [node.items, node.decisions, node.reused]) list.sort((a,b) => Sort.compareText(P.basename(a.path), P.basename(b.path)) || Sort.comparePaths(a.path, b.path));
     node.actionCount = node.items.length;
     node.renamed = node.items.filter(c => c.kind === "rename-file").length;
     node.moved = node.items.filter(c => ["move-file","folder-move","reconcile-item"].includes(c.kind)).length;
@@ -81,7 +83,7 @@ function previewTree(batch, preview) {
       node.hasChanges ||= child.hasChanges;
     }
   }
-  roots.sort((a,b) => a.path.localeCompare(b.path));
+  roots.sort((a,b) => Sort.comparePaths(a.path, b.path));
   roots.forEach(summarize);
   return roots;
 }
