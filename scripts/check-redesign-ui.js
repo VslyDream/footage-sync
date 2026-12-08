@@ -124,6 +124,25 @@ async function main(){
   await page.locator("dialog").screenshot({path:path.join(v03,"changes-skipped.png")});captures.push("v0.3/changes-skipped");
   await click("ask-again-all");assert.deepEqual(await page.evaluate(()=>window.askedAgain),["all"]);
   await click("close");
+  // v0.3 (SPEC §20.2): Links · Bin missing, fixed from the row; the same fix in Needs you.
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  await page.evaluate(()=>{const {c,ui}=fixture;window.binFix=[];
+    c.data.links=[{id:"link",binId:"gone",binPath:"Footage/Video",folderPath:"D:/Media",subfolders:true},{id:"audio",binId:"audio",binPath:"Footage/Audio",folderPath:"D:/Audio",subfolders:true}];
+    c.batch.links=c.data.links;c.batch.warnings=[];c.batch.sequenceWarnings=[];c.skippedFiles=()=>[];
+    c.batch.changes=[{id:"0",kind:"bin-missing",linkId:"link",path:"Footage/Video",folder:"D:/Media",blocking:true,reason:"missing",canCreate:true,message:"The linked bin is no longer in the project. Choose a bin or create it again."},{id:"1",kind:"new-file",linkId:"audio",path:"D:/Audio/interview.wav",target:"Footage/Audio",file:{size:120000}}];
+    c.batch.hasBlocking=true;c.recreateLinkBin=async id=>{window.binFix.push(["create",id]);};c.chooseLinkBin=async(id,bin)=>{window.binFix.push(["choose",id,bin.path]);};
+    ui.management();});
+  await page.locator("dialog #create-bin-0").waitFor();
+  assert.match(await page.locator("dialog #rows .link-row").first().textContent(),/Bin missing\s*Choose bin…\s*Create bin again/);
+  assert.match(await page.locator("dialog #rows .link-row").nth(1).textContent(),/Active · 1 pending/);
+  await page.mouse.move(0,0);
+  await page.locator("dialog").screenshot({path:path.join(v03,"links-bin-missing.png")});captures.push("v0.3/links-bin-missing");
+  await click("create-bin-0");await click("choose-bin-0");await page.locator("dialog #bin-1").click();await page.locator("dialog #create-bin-0").waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.binFix.map(f=>f.slice(0,2))),[["create","link"],["choose","link"]]);
+  await click("tab-changes");await page.locator("dialog #choose-bin-0").waitFor();
+  assert.equal(await page.locator("dialog #ignore-0").count(),0);assert.equal(await page.locator("dialog #open-0").count(),1);
+  await page.locator("dialog").screenshot({path:path.join(v03,"changes-bin-missing.png")});captures.push("v0.3/changes-bin-missing");
+  await click("close");
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
  }catch(e){console.error(await page.evaluate(()=>({error:window.fixture?.c.error,text:document.querySelector('dialog')?.innerText})));await page.screenshot({path:path.join(out,"failure.png")});throw e;}finally{await browser.close();}
 }

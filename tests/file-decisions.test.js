@@ -73,13 +73,29 @@ test("a changed file asks again and its stale entry is pruned",async()=>{
 
 test("Import original is remembered: no repeated question, imported by Automatically",async t=>{
   const x=setup({settings:{mode:"AUTO"}});x.state.files=[frag(),wav()];
-  let batch=await x.c.scan();assert.equal(batch.autoWaits,true,"an open fragmented question holds Automatically (SPEC §6)");
+  let batch=await x.c.scan();assert.equal(batch.autoWaits,false,"an open fragmented question waits alone (SPEC §6, 2026-12-09)");
   await x.c.rememberDecisions(batch,batch.changes.filter(c=>c.kind==="fragmented"),"original");
   const reopened=x.restart();batch=await reopened.scan();
   const media=batch.changes.find(c=>c.kind==="fragmented");
   assert.equal(media.blocking,false);assert.equal(batch.hasBlocking,false);assert.equal(new ChangesState().selected(media,batch),true);
   await poll(t,reopened);
   assert.deepEqual(x.imported().sort(),["a.mp4","b.wav"]);
+});
+
+test("Automatically applies the rest while an open fragmented MP4 waits with its timeline append (SPEC §6, 2026-12-09)",async t=>{
+  const x=setup({settings:{mode:"AUTO",sequenceTarget:target}});x.state.files=[file("2026-10-27/a.mp4",{fragmented:true}),file("2026-10-27/c.mp4"),wav()];
+  const batch=await x.c.scan();
+  assert.equal(batch.autoWaits,false);assert.equal(batch.hasBlocking,true,"manual Sync still opens Changes");
+  assert.deepEqual(Decisions.automatic(batch.changes).map(c=>c.kind+" "+path.basename(c.path)).sort(),["append-footage c.mp4","new-file b.wav","new-file c.mp4"]);
+  await poll(t,x.c);
+  assert.deepEqual(x.imported().sort(),["b.wav","c.mp4"]);
+  assert.deepEqual(x.log.filter(c=>c.kind==="append").map(c=>path.basename(c.path)),["c.mp4"],"no append for the waiting file");
+  assert.deepEqual(kinds(x.c.batch),["append-footage","fragmented"],"the file and its append wait in Needs you");
+  assert.equal(summary(x.c.batch).needs,1,"attention stays on the panel");
+  assert.equal(x.c.data.history.filter(h=>h.trigger==="Automatic sync").length,1);
+  // A decision item (marker TXT choice) still holds the whole batch.
+  const held=Decisions.applyToBatch({changes:[...x.c.batch.changes,{kind:"marker-choice",blocking:true,path:"D:/Media/b.wav"},{kind:"new-file",path:"D:/Media/d.wav"}]},{});
+  assert.equal(held.autoWaits,true);
 });
 
 test("a skipped fragmented MP4 does not hold Automatically and gives no attention",async t=>{

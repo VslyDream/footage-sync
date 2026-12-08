@@ -6,6 +6,7 @@ const Dates=require("./core/footage-dates");
 const Ignore=require("./core/ignore");
 const {countChanges}=require("./core/changes-view");
 const Decisions=require("./core/file-decisions");
+const LinkBins=require("./core/link-bins");
 // Usage statistics only observe: every call goes through track(), never throws, is never awaited.
 let StatsHost=null;try{StatsHost=require("./host/stats");}catch(_){/* Statistics are optional. */}
 const AUDIO=/\.(wav|mp3|aac|m4a|aif|aiff|flac|ogg)$/i;
@@ -190,6 +191,44 @@ class Controller {
     if(!p||P.key(p.path)!==P.key(path)||String(p.guid)!==id)throw new Error("The selected import project changed or was reopened. Scan again.");
     this.project=p;
   }
+  // SPEC §20.2: a link whose bin was found again by its saved path keeps working without
+  // any action. The corrected id is stored by the scan itself, not only by a Sync.
+  // Only the saved links are written (a new-link preview scans drafts with temporary rules).
+  async storeBinFixes(fixes,links) {
+    const own=links===this.data.links;let changed=false;
+    for(const [id,fix] of Object.entries(fixes||{})){
+      const link=links.find(l=>l.id===id);
+      if(!link||link.binId===fix.binId&&link.binPath===fix.binPath)continue;
+      link.binId=fix.binId;link.binPath=fix.binPath;changed=true;
+    }
+    if(changed&&own)try{await this.persist();}catch(_){/* Kept in memory; retried by the next checkpoint. */}
+  }
+  // Bin missing → `Choose bin…`: only the bin of the link changes, at once.
+  async chooseLinkBin(linkId,bin) {
+    if(this.busy)throw new Error("Wait for the current sync to finish.");
+    if(!await this.context())throw new Error("Choose an import project first.");
+    const link=this.data.links.find(l=>l.id===linkId);if(!link)throw new Error("This link no longer exists.");
+    const id=bin?.id??null,binPath=P.clean(bin?.path||"").replace(/^\/+/,"");
+    if(this.data.links.some(o=>o.id!==linkId&&(id&&o.binId===id||LinkBins.pathKey(o.binPath)===LinkBins.pathKey(binPath))))throw new Error("This bin is already linked to another folder. Choose another bin.");
+    const previous={binId:link.binId,binPath:link.binPath};link.binId=id;link.binPath=binPath;
+    try{await this.persist();}catch(e){Object.assign(link,previous);throw e;}
+    this.batch=null;this.emit();
+    await this.scan(undefined,true);
+  }
+  // Bin missing → `Create bin again`: the bin is created at the saved path by the next
+  // apply (Sync or Automatically), like the bin of a new link. Offered only when no bin is
+  // at that path, so nothing is duplicated; clips of the link still in the project are reused.
+  async recreateLinkBin(linkId) {
+    if(this.busy)throw new Error("Wait for the current sync to finish.");
+    if(!await this.context())throw new Error("Choose an import project first.");
+    const link=this.data.links.find(l=>l.id===linkId),missing=LinkBins.missingOf(this.batch,linkId);
+    if(!link)throw new Error("This link no longer exists.");
+    if(!missing?.canCreate)throw new Error("A bin already exists at the saved path. Choose a bin instead.");
+    const previous=link.binId;link.binId=null;
+    try{await this.persist();}catch(e){link.binId=previous;throw e;}
+    this.batch=null;this.emit();
+    await this.scan(undefined,true);
+  }
   async analyze(links) {
     let started=Date.now(),timeouts=0,ok=false;
     try{timeouts=Scan.scanTimeouts?.()||0;}catch(_){}
@@ -217,6 +256,7 @@ class Controller {
     await this.assertContext(path,projectId);
     this.progress("Comparing disk and Premiere");
     const plan=planSync({links,scans,inventory:inv,records:Ignore.records(this.data.records,links,path,this.data.ignored)});
+    await this.storeBinFixes(plan.binFixes,links);
     for(const change of plan.changes) if(change.kind==="fragmented" && this.data.settings.mp4==="NONE") change.blocking=false;
     this.progress("Checking marker TXT files");
     const markers=await Markers.analyze({inventory:inv,scans,plan,data:this.data,scanner:this.scanner,onProgress:detail=>this.progress("Checking marker TXT files",detail)});
@@ -234,7 +274,7 @@ class Controller {
     // Versions seen before remembered decisions hide anything: used to prune stale entries.
     Object.defineProperty(batch,"observed",{value:Decisions.observe(batch),enumerable:false});
     Decisions.applyToBatch(batch,store);
-    for(const change of batch.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error","scan-slow","sequence-error"].includes(change.kind)&&!change.transient)this.warn(change.message||change.kind,change.path,change.kind==="sequence-error"?"sequence":change.kind);
+    for(const change of batch.changes)if(["conflict","unavailable","bin-missing","media-error","scan-timeout","scan-error","scan-slow","sequence-error"].includes(change.kind)&&!change.transient)this.warn(change.message||change.kind,change.path,change.kind==="sequence-error"?"sequence":change.kind);
     for(const warning of batch.warnings)if(!warning.transient)this.warn(warning.message,warning.txtPath||warning.path,"marker-txt");
     for(const warning of batch.sequenceWarnings||[])this.warn(warning.message,warning.path,"sequence");
     return batch;
@@ -484,7 +524,9 @@ class Controller {
     const clipsByPath = groupBy(after.clips, clip => P.key(clip.mediaPath));
     const binsByPath = groupBy(after.bins, bin => bin.path);
     for(const link of this.data.links) {
-      const root=after.bins.find(b=>b.id===link.binId)||after.bins.find(b=>b.path===link.binPath);
+      // The same lookup as the planner: a bin found by path only when the plan used it.
+      const found=LinkBins.resolve(link,after.bins,{links:this.data.links}),fix=plan.binFixes?.[link.id];
+      const root=found.by==="id"||found.by==="saved"?found.bin:found.by==="path"&&fix?.binId===found.bin.id?found.bin:null;
       if(root) { link.binId=root.id; link.binPath=root.path; }
       const proposed=plan.next[link.id]; if(!proposed) continue;
       const old=this.data.records[link.id]||{files:[],dirs:[]};
@@ -512,7 +554,8 @@ class Controller {
       this.ticks++;
       if(this.busy||this.dialogOpen) return;
       // A problem of one path does not hold back the rest; a decision item does (SPEC §6, §20.2).
-      try { await this.scan(undefined,true); if(this.data.settings.mode==="AUTO" && this.batch && !this.batch.autoWaits && Decisions.unattended(this.batch.changes).length) await this.apply(this.batch,undefined,{}, {trigger:"Automatic sync"}); }
+      // An open fragmented MP4 and a missing link bin wait alone (SPEC §6 2026-12-09, §20.2).
+      try { await this.scan(undefined,true); const ready=this.data.settings.mode==="AUTO" && this.batch && !this.batch.autoWaits ? Decisions.automatic(this.batch.changes) : []; if(ready.length) await this.apply(this.batch,ready.map(c=>c.id),{}, {trigger:"Automatic sync"}); }
       catch(e) { this.error=e.message; this.emit(); }
     },5000);
   }

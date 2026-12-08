@@ -96,3 +96,44 @@ test("growing renamed source is not relinked until settled",()=>{
   x.scans.a.files=[{...file("D:/Media/b.wav","b.wav","i"),issue:"Still writing"}];
   const p=planSync(x);assert.equal(p.changes[0].kind,"media-error");assert.equal(p.hasBlocking,true);
 });
+
+// SPEC §20.2: a link whose saved bin id is gone.
+const missingBin=()=>{const x=fixture();x.links[0].binId="old";return x;};
+test("a lost bin id is found again by its saved path when exactly one free bin matches",()=>{
+  const x=missingBin();x.scans.a.files=[file("D:/Media/a.wav","a.wav","i")];x.inventory.clips=[{id:"c",mediaPath:"D:/Media/a.wav",parentPath:"Footage/Video"}];
+  const p=planSync(x);
+  assert.deepEqual(p.binFixes,{a:{binId:"b",binPath:"Footage/Video"}});
+  assert.equal(p.changes.length,0,"the link keeps working: the clip is reused, nothing is moved");
+  assert.equal(p.next.a.dirs[0].binId,"b");
+});
+test("a saved bin path that differs in case, Unicode form or spaces still finds the bin",()=>{
+  const x=missingBin();x.links[0].binPath=" footage /VIDEO ";x.inventory.bins.push({id:"cafe",path:"Footage/Cafe\u0301"});
+  assert.deepEqual(planSync(x).binFixes,{a:{binId:"b",binPath:"Footage/Video"}});
+  const y=missingBin();y.links[0].binPath="footage/caf\u00e9";y.inventory.bins.push({id:"cafe",path:"Footage/Cafe\u0301"});
+  assert.deepEqual(planSync(y).binFixes,{a:{binId:"cafe",binPath:"Footage/Cafe\u0301"}});
+});
+test("two bins at the saved path are Bin missing, not a guess",()=>{
+  const x=missingBin();x.inventory.bins.push({id:"b2",path:"Footage/video"});x.scans.a.files=[file("D:/Media/a.wav","a.wav","i")];
+  const p=planSync(x),c=p.changes[0];
+  assert.deepEqual(p.changes.map(c=>c.kind),["bin-missing"]);assert.equal(c.reason,"ambiguous");assert.equal(c.canCreate,false);assert.deepEqual(p.binFixes,{});
+});
+test("no bin at the saved path is Bin missing that can be created again; other links go on",()=>{
+  const x=missingBin();x.inventory.bins=[{id:"f",path:"Footage"},{id:"b2",path:"Audio"}];
+  x.links.push({id:"b",binId:"b2",binPath:"Audio",folderPath:"D:/Audio"});x.scans.b={root:"D:/Audio",dirs:[{rel:"",identity:"dir2"}],files:[file("D:/Audio/s.wav","s.wav","s")]};
+  x.scans.a.root="D:/Media";x.scans.a.files=[file("D:/Media/a.wav","a.wav","i")];
+  const p=planSync(x),lost=p.changes.find(c=>c.kind==="bin-missing");
+  assert.equal(lost.reason,"missing");assert.equal(lost.canCreate,true);assert.equal(lost.linkId,"a");assert.equal(lost.folder,"D:/Media");assert.equal(lost.path,"Footage/Video");
+  assert.equal(p.changes.some(c=>c.kind==="conflict"),false);
+  assert.deepEqual(p.changes.filter(c=>c.linkId==="b").map(c=>c.kind),["new-file"],"the other link is planned as usual");
+});
+test("a bin at the saved path used by another link is Bin missing",()=>{
+  const x=missingBin();x.links.push({id:"b",binId:"b",binPath:"Footage/Video",folderPath:"D:/Other",paused:true});
+  const p=planSync(x);assert.equal(p.changes[0].kind,"bin-missing");assert.equal(p.changes[0].reason,"taken");assert.deepEqual(p.binFixes,{});
+});
+test("a bin found by path that would pull clips of the link out of other bins is Bin missing",()=>{
+  const x=missingBin();x.scans.a.files=[file("D:/Media/a.wav","a.wav","i")];x.inventory.bins.push({id:"r",path:"Renamed"});
+  x.inventory.clips=[{id:"c",mediaPath:"D:/Media/a.wav",parentPath:"Renamed"}];
+  const p=planSync(x);assert.deepEqual(p.changes.map(c=>[c.kind,c.reason]),[["bin-missing","moves"]]);assert.equal(p.changes.some(c=>c.kind==="reconcile-item"),false);
+  const y=missingBin();y.inventory.clips=[{id:"c",mediaPath:"D:/Media/gone.wav",parentPath:"Elsewhere"}];y.records.a={dirs:[],files:[{...file("D:/Media/gone.wav","gone.wav","g"),itemId:"c"}]};
+  assert.equal(planSync(y).changes[0].reason,"moves","a recorded clip of the link outside the bin also vetoes it");
+});

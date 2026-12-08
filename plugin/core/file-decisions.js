@@ -15,9 +15,14 @@ const attention=c=>needs(c)&&!c.transient;
 const pathProblem=c=>PATH_PROBLEMS.includes(c.kind);
 // Holds manual Sync in Changes (decision items, path problems, an unavailable link).
 const holds=c=>Boolean(c.blocking)&&!c.transient;
+// A lost link bin is a state of one link: the other links go on (SPEC §20.2).
+const linkProblem=c=>c.kind==="bin-missing";
+// An open fragmented MP4 question waits alone in Automatically (SPEC §6, 2026-12-09).
+const openFragment=c=>c.kind==="fragmented"&&Boolean(c.blocking);
 // A decision item or an unavailable link: Automatically keeps the whole batch waiting
-// for it (SPEC §6). A problem of one path does not (SPEC §20.2).
-const waits=c=>holds(c)&&!pathProblem(c);
+// for it (SPEC §6). A problem of one path or of one link's bin and an open fragmented
+// MP4 do not (SPEC §6 2026-12-09, §20.2).
+const waits=c=>holds(c)&&!pathProblem(c)&&!linkProblem(c)&&!openFragment(c);
 // The rememberable identity of a change or warning, or null when it cannot be remembered.
 function ref(item) {
   if(!item||item.transient)return null;
@@ -91,7 +96,14 @@ function applyToBatch(batch,store={}) {
 }
 // The changes Sync may apply without a choice: everything except the problems of single
 // paths and self-resolving waits. Decision items stay in and are rejected by apply().
-function unattended(changes) { return changes.filter(c=>!(c.blocking&&(pathProblem(c)||c.transient))); }
+function unattended(changes) { return changes.filter(c=>!(c.blocking&&(pathProblem(c)||linkProblem(c)||c.transient))); }
+// What Automatically applies (SPEC §6, 2026-12-09): the unattended changes except an open
+// fragmented MP4 and what depends on that file (its timeline append and clip markers).
+function automatic(changes) {
+  const open=new Set(changes.filter(openFragment).map(c=>P.key(c.path)));
+  const dependent=c=>c.kind==="fragmented"||TIMELINE.includes(c.kind)&&!c.checkpoint||["clip-markers","marker-choice"].includes(c.kind);
+  return unattended(changes).filter(c=>!(open.has(P.key(c.path||""))&&dependent(c)));
+}
 function list(store={}) {
   return Object.entries(store).filter(([,v])=>SKIPPED.includes(v.decision))
     .map(([k,v])=>({key:k,path:v.path,kind:v.kind,decision:v.decision,at:v.at,message:v.message||""}))
@@ -105,4 +117,4 @@ function countOnce(store={},r,label) {
   const base=same?previous:{kind:r.kind,path:P.clean(r.path),version:r.version};
   return {store:{...store,[k]:{...base,counted:[...counted,label]}},counted:true};
 }
-module.exports={SKIPPED,holds,PATH_PROBLEMS,key,fileVersion,ref,entry,remembered,remember,forget,observe,prune,applyToBatch,unattended,list,countOnce,needs,attention,pathProblem,waits};
+module.exports={SKIPPED,holds,PATH_PROBLEMS,key,fileVersion,ref,entry,remembered,remember,forget,observe,prune,applyToBatch,unattended,automatic,list,countOnce,needs,attention,pathProblem,linkProblem,waits};

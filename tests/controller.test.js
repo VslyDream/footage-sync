@@ -403,3 +403,39 @@ test('failed history records only successful changes before the failed mutation'
  const x=setup();x.setFiles([{path:'D:/Media/a.wav',rel:'a.wav',size:10,mtime:1,identity:'a'},{path:'D:/Media/b.wav',rel:'b.wav',size:10,mtime:1,identity:'b'}]);const apply=x.host.applyChange;x.host.applyChange=async(p,c)=>{if(c.path.endsWith('b.wav'))throw Error('Host refused second file');return apply(p,c);};const batch=await x.c.scan();await assert.rejects(()=>x.c.apply(batch),/Host refused/);const h=x.c.data.history[0];assert.equal(h.status,'failed');assert.equal(h.count,1);assert.deepEqual(h.changes.map(c=>c.path),['D:/Media/a.wav']);assert.match(h.stage,/Updating Premiere/);
 });
 test('an invalid timeline opt-out is rejected before any sidecar or project mutation',async()=>{const x=await withSequence();x.setFiles([dated()]);const batch=await x.c.scan();await assert.rejects(()=>x.c.apply(batch,batch.changes.map(c=>c.id),{}, {skipSequenceKeys:['not-reviewed']}),/sequence selection changed/);assert.equal(x.log.length,0);});
+
+// SPEC §20.2: a lost link bin.
+test("a bin found again by its saved path is stored in the link by a plain scan, without Sync",async()=>{
+  const x=setup();x.inv.bins[0]={id:"recreated",path:"video"};
+  const batch=await x.c.scan();
+  assert.equal(batch.changes.some(c=>c.kind==="bin-missing"||c.kind==="conflict"),false);
+  assert.deepEqual(batch.changes.map(c=>[c.kind,c.target]),[["new-file","video"]]);
+  assert.equal(x.c.data.links[0].binId,"recreated");assert.equal(x.c.data.links[0].binPath,"video");
+  assert.deepEqual(x.log.map(c=>c.kind),["persist"],"saved once, nothing changed in the project");
+  await x.c.scan();assert.equal(x.log.length,1,"the next scan finds it by id and writes nothing");
+});
+test("Bin missing: the other links go on; Choose bin fixes only the bin; Create bin again imports no duplicate",async()=>{
+  const x=setup();x.inv.bins.length=0;x.inv.bins.push({id:"other",path:"Other"});
+  x.inv.clips.push({id:"keep",mediaPath:"D:/Media/a.wav",parentPath:"Other"});
+  let batch=await x.c.scan(),lost=batch.changes.find(c=>c.kind==="bin-missing");
+  assert.equal(lost.canCreate,true);assert.equal(lost.linkId,"a");assert.equal(batch.autoWaits,false);
+  assert.equal(require("../plugin/core/changes-view").summary(batch).count,0,"not a pending change");
+  x.c.data.links.push({id:"z",binId:"other",binPath:"Other",folderPath:"D:/Z",paused:true});
+  await assert.rejects(x.c.chooseLinkBin("a",{id:"other",path:"Other"}),/already linked/);
+  assert.equal(x.c.data.links[0].binId,"b");
+  x.c.data.links.pop();
+  x.host.applyChange=async(p,c)=>{x.log.push(c);if(c.kind==="new-folder")x.inv.bins.push({id:"bin-"+c.path,path:c.path});if(c.kind==="reconcile-item")x.inv.clips.find(v=>v.id===c.itemId).parentPath=c.target;if(c.kind==="new-file")x.inv.clips.push({id:"dup",mediaPath:c.path,parentPath:c.target});};
+  await x.c.chooseLinkBin("a",{id:"other",path:"Other"});
+  const link=x.c.data.links[0];
+  assert.deepEqual([link.binId,link.binPath,link.folderPath,link.subfolders],["other","Other","D:/Media",true],"only the bin changed");
+  assert.equal(x.c.batch.changes.length,0,"the clip already sits in the chosen bin");
+  // Back to the lost bin, then Create bin again.
+  link.binId="gone";link.binPath="Video";await x.c.scan();
+  await x.c.recreateLinkBin("a");
+  assert.equal(x.c.data.links[0].binId,null);
+  assert.deepEqual(x.c.batch.changes.map(c=>c.kind).sort(),["new-folder","reconcile-item"],"the existing clip is reused, not imported again");
+  await x.c.apply(x.c.batch);
+  assert.equal(x.inv.clips.length,1);assert.equal(x.inv.clips[0].parentPath,"Video");
+  assert.equal(x.c.data.links[0].binId,"bin-Video","the new bin is bound to the link");
+  assert.deepEqual((await x.c.scan()).changes,[]);
+});

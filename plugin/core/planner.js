@@ -1,10 +1,11 @@
 "use strict";
 const P = require("./paths");
+const LinkBins = require("./link-bins");
 function groupBy(values, fn) {
   const map = new Map(); for (const v of values) { const k = fn(v); if (!map.has(k)) map.set(k, []); map.get(k).push(v); } return map;
 }
 function planSync({ links, scans, inventory, records = {} }) {
-  const changes = [], reused = [], next = {}, claimed = new Set();
+  const changes = [], reused = [], next = {}, claimed = new Set(), binFixes = {};
   const clipsByPath = groupBy(inventory.clips, c => P.key(c.mediaPath));
   const binsByPath = groupBy(inventory.bins, b => b.path);
   // The project root is an existing destination, never a bin to create/rename.
@@ -28,9 +29,15 @@ function planSync({ links, scans, inventory, records = {} }) {
     const scan = scans[link.id]; const old = records[link.id] || { files: [], dirs: [] };
     if (!scan || scan.error) { add({ kind: "unavailable", blocking: true, linkId: link.id, path: link.folderPath, message: scan?.error || "Source unavailable" }); continue; }
     next[link.id] = { files: [], dirs: [] };
-    const rootBin = link.binId && binById.get(link.binId);
-    if (link.binId && !rootBin) { add({ kind: "conflict", blocking: true, linkId: link.id, path: link.binPath, message: "Linked bin is missing. Choose a bin in Links." }); continue; }
-    const rootPath = rootBin ? rootBin.path : link.binPath;
+    // A bin found only by its saved path is used when that moves no clip of this link:
+    // every clip of its files (and every recorded item still in the project) is already inside.
+    const safe = bin => scan.files.every(f => (clipsByPath.get(P.key(f.path)) || []).every(c => LinkBins.inside(c.parentPath || "", bin.path)))
+      && old.files.every(f => !f.itemId || !clipById.has(f.itemId) || LinkBins.inside(clipById.get(f.itemId).parentPath || "", bin.path));
+    const resolved = LinkBins.resolve(link, inventory.bins, { links, safe });
+    // SPEC §20.2: a lost bin is a state of this link only; the other links go on.
+    if (link.binId && !resolved.bin) { add({ kind: "bin-missing", blocking: true, linkId: link.id, path: link.binPath || "", folder: scan.root, reason: resolved.reason, canCreate: LinkBins.canCreate(resolved.reason), message: LinkBins.message(resolved.reason) }); continue; }
+    if (resolved.by === "path") binFixes[link.id] = { binId: resolved.bin.id, binPath: resolved.bin.path };
+    const rootPath = resolved.by === "saved" ? link.binPath : resolved.bin.path;
     const dirsByIdentity = groupBy(scan.dirs.filter(d => d.identity), d => d.identity);
     const oldDirIdentities = groupBy(old.dirs.filter(d => d.identity), d => d.identity);
     const nowDirs = new Set(scan.dirs.map(d => d.rel));
@@ -100,6 +107,6 @@ function planSync({ links, scans, inventory, records = {} }) {
     for (const previous of old.dirs) if (!next[link.id].dirs.some(d=>d.binId && d.binId===previous.binId)) next[link.id].dirs.push(previous);
   }
   for(const [linkId,record] of Object.entries(next)) record.files=record.files.filter(f=>!owners.has(f.itemId) || owners.get(f.itemId)===linkId);
-  return {changes,reused,next,hasBlocking:changes.some(c=>c.blocking)};
+  return {changes,reused,next,binFixes,hasBlocking:changes.some(c=>c.blocking)};
 }
 module.exports = { planSync, groupBy };
