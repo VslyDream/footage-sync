@@ -42,8 +42,15 @@ function comparePaths(a,b) {
   }
   return x.length===y.length?0:x.length<y.length?-1:1;
 }
+// Paths where every level is a container (Premiere bin paths): level by level, a parent
+// before its contents. "" (Project root) comes first.
+function compareLevels(a,b) {
+  const x=parts(a),y=parts(b),n=Math.min(x.length,y.length);
+  for(let i=0;i<n;i++){const order=compareText(x[i],y[i]);if(order)return order;}
+  return x.length-y.length;
+}
 // Sorted copy of `list` by `key(item)` with `compare` (compareText by default).
 function sortBy(list,key=v=>v,compare=compareText) {
   return [...(list||[])].sort((a,b)=>compare(key(a),key(b)));
 }
-module.exports={compareText,compareEntries,comparePaths,sortBy};
+module.exports={compareText,compareEntries,comparePaths,compareLevels,sortBy};

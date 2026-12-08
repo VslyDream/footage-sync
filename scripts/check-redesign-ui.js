@@ -132,18 +132,78 @@ async function main(){
     c.batch.changes=[{id:"0",kind:"bin-missing",linkId:"link",path:"Footage/Video",folder:"D:/Media",blocking:true,reason:"missing",canCreate:true,message:"The linked bin is no longer in the project. Choose a bin or create it again."},{id:"1",kind:"new-file",linkId:"audio",path:"D:/Audio/interview.wav",target:"Footage/Audio",file:{size:120000}}];
     c.batch.hasBlocking=true;c.recreateLinkBin=async id=>{window.binFix.push(["create",id]);};c.chooseLinkBin=async(id,bin)=>{window.binFix.push(["choose",id,bin.path]);};
     ui.management();});
-  await page.locator("dialog #create-bin-0").waitFor();
-  assert.match(await page.locator("dialog #rows .link-row").first().textContent(),/Bin missing\s*Choose bin…\s*Create bin again/);
-  assert.match(await page.locator("dialog #rows .link-row").nth(1).textContent(),/Active · 1 pending/);
+  // SPEC §20.3: links alphabetically by bin path — Footage/Audio before Footage/Video.
+  await page.locator("dialog #create-bin-1").waitFor();
+  assert.match(await page.locator("dialog #rows .link-row").nth(1).textContent(),/Bin missing\s*Choose bin…\s*Create bin again/);
+  assert.match(await page.locator("dialog #rows .link-row").first().textContent(),/Active · 1 pending/);
+  // The expand arrow and ⋯ leave room for the Bin missing fixes: nothing overlaps.
+  const box=async sel=>page.locator("dialog #rows .link-row").nth(1).locator(sel).boundingBox();
+  const [arrow,mapping,create,more]=[await box(".link-toggle"),await box(".mapping"),await box("#create-bin-1"),await box("#link-menu-1")];
+  assert.ok(arrow.x+arrow.width<=mapping.x,"arrow before the bin path");assert.ok(create.x+create.width+4<=more.x,"Create bin again clears ⋯ ("+(more.x-create.x-create.width)+" px)");
   await page.mouse.move(0,0);
   await page.locator("dialog").screenshot({path:path.join(v03,"links-bin-missing.png")});captures.push("v0.3/links-bin-missing");
-  await click("create-bin-0");await click("choose-bin-0");await page.locator("dialog #bin-1").click();await page.locator("dialog #create-bin-0").waitFor();
+  await click("create-bin-1");await click("choose-bin-1");await page.locator("dialog #bin-1").click();await page.locator("dialog #create-bin-1").waitFor();
   assert.deepEqual(await page.evaluate(()=>window.binFix.map(f=>f.slice(0,2))),[["create","link"],["choose","link"]]);
   await click("tab-changes");await page.locator("dialog #choose-bin-0").waitFor();
   assert.equal(await page.locator("dialog #ignore-0").count(),0);assert.equal(await page.locator("dialog #open-0").count(),1);
   await page.locator("dialog").screenshot({path:path.join(v03,"changes-bin-missing.png")});captures.push("v0.3/changes-bin-missing");
   await click("close");
-  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
+  // v0.3 (SPEC §20.3): a Links row expands into the folders and files of its link.
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  await page.evaluate(()=>{const {c,ui}=fixture,root="D:/Media",v={size:1,mtime:1};window.remembered=[];window.askedAgain=[];window.openResult={ok:true,reason:""};
+    c.data.links=[{id:"link",binId:"video",binPath:"Footage/Video",folderPath:root,subfolders:true},{id:"audio",binId:"audio",binPath:"Footage/Audio",folderPath:"D:/Audio",subfolders:true}];
+    const rels=["Day 01/CamA/A001_C001.mp4","Day 01/CamA/A001_C002.mp4","Day 01/CamA/A001_C010.mp4","Day 01/CamB/B001_C001.mp4","Day 01/Sound/take 1.wav","Day 02/A002_C001.mp4","Day 02/A002_C002.mp4","Day 02/A002_C003.mp4","Day 02/notes.mp4","Day 10/A010_C001.mp4","Interview.mp4"];
+    for(let d=3;d<=9;d++)rels.push("Day 0"+d+"/A00"+d+"_C001.mp4");
+    const dirs=[...new Set(rels.flatMap(r=>{const p=r.split("/").slice(0,-1);return p.map((_,i)=>p.slice(0,i+1).join("/"));}))];
+    c.batch.links=c.data.links;c.batch.warnings=[];c.batch.sequenceWarnings=[];
+    c.batch.scans={link:{root,files:rels.map(rel=>({path:root+"/"+rel,rel,...v})),dirs:dirs.map(rel=>({rel,path:root+"/"+rel})),txts:[],problems:[]},audio:{root:"D:/Audio",files:[{path:"D:/Audio/interview.wav",rel:"interview.wav",...v}],dirs:[],txts:[],problems:[]}};
+    c.batch.changes=[{id:"0",kind:"fragmented",linkId:"link",path:root+"/Day 01/CamA/A001_C010.mp4",blocking:true,file:v,message:"Fragmented MP4 requires a decision before import."},{id:"1",kind:"new-file",linkId:"link",path:root+"/Day 02/A002_C002.mp4",file:v},{id:"2",kind:"new-file",linkId:"link",path:root+"/Day 02/A002_C003.mp4",file:v},{id:"3",kind:"new-file",linkId:"audio",path:"D:/Audio/interview.wav",file:v}];
+    c.batch.hasBlocking=true;
+    c.data.ignored=[{kind:"folder",path:root+"/Proxies",linkId:"link",origin:"excluded"},{kind:"file",path:root+"/Day 02/notes.mp4"}];
+    c.skippedFiles=()=>[{key:"media-error|d:/media/day 02/a002_c001.mp4",path:root+"/Day 02/A002_C001.mp4",kind:"media-error",decision:"skip",at:new Date().toISOString()}];
+    c.rememberDecisions=async(batch,items,value)=>{window.remembered.push([items.map(i=>i.path),value]);return true;};c.askAgain=async keys=>{window.askedAgain.push(keys??"all");return true;};
+    ui.management();});
+  await page.locator("dialog #link-expand-1").waitFor();
+  assert.equal(await page.locator("dialog .link-tree").count(),0,"collapsed by default");
+  await click("link-expand-1");await page.locator("dialog #link-tree-1").waitFor();
+  const tree=page.locator("dialog #link-tree-1"),treeRow=name=>tree.locator('.tree-row[title="D:/Media/'+name+'"]'),file=name=>tree.locator('.tree-file').filter({hasText:name});
+  // The path to the nested problem is open; quiet branches stay closed.
+  assert.equal(await treeRow("Day 01").locator("[aria-expanded]").getAttribute("aria-expanded"),"true");
+  assert.equal(await treeRow("Day 01/CamA").locator("[aria-expanded]").getAttribute("aria-expanded"),"true");
+  assert.equal(await treeRow("Day 01/CamB").locator("[aria-expanded]").getAttribute("aria-expanded"),"false");
+  assert.match(await file("A001_C010.mp4").textContent(),/Fragmented MP4\s*Open folder\s*Ignore…\s*Import original\s*Skip/);
+  assert.deepEqual((await tree.locator(".tree-row .group-label").allTextContents()).map(s=>s.replace(/[▸▾\s]+/g," ").trim()),["Day 01","CamA","CamB","Sound","Day 02","Day 03","Day 04","Day 05","Day 06","Day 07","Day 08","Day 09","Day 10","Proxies"]);
+  await treeRow("Day 02").locator("[aria-expanded]").click();
+  assert.match(await file("A002_C001.mp4").textContent(),/skipped\s*Ask again/);assert.match(await file("A002_C002.mp4").textContent(),/pending/);assert.match(await file("notes.mp4").textContent(),/ignored\s*Restore/);
+  assert.match(await treeRow("Proxies").textContent(),/excluded/);
+  // Polling redraws keep the open branches and the scroll position.
+  await page.locator("dialog #view-scroll").evaluate(el=>{el.scrollTop=120;});
+  const scrolled=await page.locator("dialog #view-scroll").evaluate(el=>el.scrollTop);
+  assert.ok(scrolled>0,"the expanded tree scrolls");
+  await page.evaluate(()=>{fixture.c.emit();fixture.c.emit();});
+  assert.equal(await page.locator("dialog #view-scroll").evaluate(el=>el.scrollTop),scrolled,"scroll kept across polling");
+  assert.equal(await treeRow("Day 02").locator("[aria-expanded]").getAttribute("aria-expanded"),"true","branch kept across polling");
+  await click("tab-changes");await click("tab-links");
+  assert.equal(await treeRow("Day 02").locator("[aria-expanded]").getAttribute("aria-expanded"),"true","branch kept across tabs");
+  assert.equal(await page.locator("dialog #view-scroll").evaluate(el=>el.scrollTop),scrolled,"scroll kept across tabs");
+  await page.locator("dialog #view-scroll").evaluate(el=>{el.scrollTop=0;});
+  await page.mouse.move(0,0);
+  await page.locator("dialog").screenshot({path:path.join(v03,"links-tree.png")});captures.push("v0.3/links-tree");
+  // Problems only: just the path to the problem file.
+  await click("lt1-only");
+  assert.equal(await tree.locator(".tree-row").count(),2);assert.equal(await tree.locator(".tree-file").count(),1);
+  await page.mouse.move(0,0);
+  await page.locator("dialog").screenshot({path:path.join(v03,"links-tree-problems.png")});captures.push("v0.3/links-tree-problems");
+  // The problem answer is the one of Changes and is remembered for the file.
+  await file("A001_C010.mp4").getByText("Skip",{exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.remembered),[[["D:/Media/Day 01/CamA/A001_C010.mp4"],"skip"]]);
+  await click("lt1-all");await file("A001_C002.mp4").locator(".more").click();
+  assert.deepEqual((await page.locator("dialog #active-menu .menu-item").allTextContents()).map(s=>s.split(/(?=The folder|Hidden)/)[0]),["Open folder","Ignore…"]);
+  await click("menu-item-0");assert.equal(await page.evaluate(()=>window.opened),"D:\\Media\\Day 01\\CamA");
+  await file("A002_C001.mp4").getByText("Ask again").click();
+  assert.deepEqual(await page.evaluate(()=>window.askedAgain),["media-error|d:/media/day 02/a002_c001.mp4"]);
+  await click("close");
+  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress","links tree"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
  }catch(e){console.error(await page.evaluate(()=>({error:window.fixture?.c.error,text:document.querySelector('dialog')?.innerText})));await page.screenshot({path:path.join(out,"failure.png")});throw e;}finally{await browser.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

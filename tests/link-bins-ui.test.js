@@ -22,21 +22,22 @@ test("Links: a link without its bin shows Bin missing with the fixes in the row 
     if(title==="Choose Premiere bin"){await d.querySelector("#bin-0").click();return;}
     opened++;
     const rows=d.querySelector("#rows").innerHTML;
-    const [lost,other]=rows.split('<div class="link-row').slice(1);
+    // SPEC §20.3: alphabetical by bin path, so Audio comes before Footage/Video.
+    const [other,lost]=rows.split('<div class="link-row').slice(1);
     assert.match(lost,/^ unavailable-row"/,"tinted like Unavailable");
     assert.match(lost,/state-dot red"><\/span><span[^>]*>Bin missing<\/span>/);
-    assert.match(lost,/id="choose-bin-0"[^>]*>Choose bin…/);assert.match(lost,/id="create-bin-0"[^>]*>Create bin again/);
+    assert.match(lost,/id="choose-bin-1"[^>]*>Choose bin…/);assert.match(lost,/id="create-bin-1"[^>]*>Create bin again/);
     assert.doesNotMatch(lost,/pending|Active/);
     assert.match(lost,/title="The linked bin is no longer in the project/);
     assert.match(other,/Active<span class="muted"> · 1 pending/,"the other link goes on");
-    if(opened===1){await d.querySelector("#create-bin-0").click();await d.querySelector("#choose-bin-0").click();}
+    if(opened===1){await d.querySelector("#create-bin-1").click();await d.querySelector("#choose-bin-1").click();}
     else await d.querySelector("#close").click();
   };
   await x.ui.management();
   assert.deepEqual(calls.recreate,["a"]);assert.deepEqual(calls.choose,[["a","v2"]]);assert.equal(opened,2);
   // An ambiguous or taken path offers only Choose bin.
   const y=lostBin();Object.assign(y.x.c.batch.changes[0],{reason:"ambiguous",canCreate:false});
-  y.x.ui.interact=async(title,d)=>{assert.equal(d.querySelector("#create-bin-0"),null);assert.ok(d.querySelector("#choose-bin-0"));await d.querySelector("#close").click();};
+  y.x.ui.interact=async(title,d)=>{assert.equal(d.querySelector("#create-bin-1"),null);assert.ok(d.querySelector("#choose-bin-1"));await d.querySelector("#close").click();};
   await y.x.ui.management();
 });
 
