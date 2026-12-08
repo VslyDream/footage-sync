@@ -119,13 +119,17 @@ class Controller {
     }
     this.batch=null;this.emit();
   }
-  async setExcluded(link,paths){
+  // Folder rules inside the link are replaced by `paths`. With `files` (SPEC §20.3), file rules
+  // inside the link are replaced too; a file rule that stays keeps its origin.
+  async setExcluded(link,paths,files=null){
     if(this.busy)throw new Error("Wait for the current sync to finish.");
     if(!await this.context())throw new Error("Choose an import project first.");
     const root=P.resolve(P.dirname(this.path),link.folderPath),previous=this.data.ignored||[];
+    const inside=r=>P.key(r.path)!==P.key(root)&&P.within(r.path,root),edited=r=>inside(r)&&(r.kind==="folder"||(files&&r.kind==="file"));
     const rules=paths.map(path=>({...Ignore.rule({kind:"folder",path}),linkId:link.id,origin:"excluded"}));
-    if(rules.some(r=>P.key(r.path)===P.key(root)||!P.within(r.path,root)))throw new Error("Only subfolders of this link can be excluded.");
-    this.data.ignored=[...previous.filter(r=>!(r.kind==="folder"&&P.key(r.path)!==P.key(root)&&P.within(r.path,root))),...rules];
+    const fileRules=(files||[]).map(path=>{const rule=Ignore.rule({kind:"file",path});return previous.find(r=>r.kind==="file"&&P.key(r.path)===P.key(rule.path))||{...rule,linkId:link.id,origin:"excluded"};});
+    if([...rules,...fileRules].some(r=>!inside(r)))throw new Error("Only subfolders and files of this link can be excluded.");
+    this.data.ignored=[...previous.filter(r=>!edited(r)),...rules,...fileRules.filter((r,i)=>fileRules.findIndex(o=>P.key(o.path)===P.key(r.path))===i)];
     try{await this.persist();}catch(e){this.data.ignored=previous;throw e;}
     this.batch=null;this.emit();
   }

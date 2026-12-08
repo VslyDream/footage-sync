@@ -399,6 +399,18 @@ test('exclusion saves replace only this subtree folder rules and roll back on pe
  const previous=x.c.data.ignored;x.store.save=async()=>{throw Error('Disk full');};await assert.rejects(()=>x.c.setExcluded(link,[]),/Disk full/);assert.equal(x.c.data.ignored,previous);
  await assert.rejects(()=>x.c.setExcluded(link,['D:/Other']),/Only subfolders/);
 });
+test('Exclude saves file rules of the link: new ones are marked excluded, kept ones keep their origin, rechecked ones go (SPEC §20.3)',async()=>{
+ const x=setup();await x.c.context();const link=x.c.data.links[0];
+ x.c.data.ignored=[{kind:'file',path:'D:/Media/Day/old.mp4'},{kind:'file',path:'D:/Media/Day/back.mp4',linkId:link.id,origin:'excluded'},{kind:'file',path:'D:/Other/x.mp4'},{kind:'folder',path:'D:/Media/Proxy',linkId:link.id,origin:'excluded'}];
+ await x.c.setExcluded(link,['D:/Media/Proxy'],['D:/Media/Day/old.mp4','D:/Media/Day/new.mp4','D:/Media/Proxy/a.mp4']);
+ const byPath=Object.fromEntries(x.c.data.ignored.map(r=>[r.path,r]));
+ assert.deepEqual(Object.keys(byPath).sort(),['D:/Media/Day/new.mp4','D:/Media/Day/old.mp4','D:/Media/Proxy','D:/Media/Proxy/a.mp4','D:/Other/x.mp4']);
+ assert.deepEqual(byPath['D:/Media/Day/new.mp4'],{kind:'file',path:'D:/Media/Day/new.mp4',linkId:link.id,origin:'excluded'});
+ assert.deepEqual(byPath['D:/Media/Day/old.mp4'],{kind:'file',path:'D:/Media/Day/old.mp4'},'a rule from Changes keeps its origin');
+ // Without a file list (older callers) the file rules stay as they are.
+ await x.c.setExcluded(link,[]);assert.equal(x.c.data.ignored.filter(r=>r.kind==='file').length,4);
+ await assert.rejects(()=>x.c.setExcluded(link,[],['D:/Other/y.mp4']),/Only subfolders and files/);
+});
 test('failed history records only successful changes before the failed mutation',async()=>{
  const x=setup();x.setFiles([{path:'D:/Media/a.wav',rel:'a.wav',size:10,mtime:1,identity:'a'},{path:'D:/Media/b.wav',rel:'b.wav',size:10,mtime:1,identity:'b'}]);const apply=x.host.applyChange;x.host.applyChange=async(p,c)=>{if(c.path.endsWith('b.wav'))throw Error('Host refused second file');return apply(p,c);};const batch=await x.c.scan();await assert.rejects(()=>x.c.apply(batch),/Host refused/);const h=x.c.data.history[0];assert.equal(h.status,'failed');assert.equal(h.count,1);assert.deepEqual(h.changes.map(c=>c.path),['D:/Media/a.wav']);assert.match(h.stage,/Updating Premiere/);
 });

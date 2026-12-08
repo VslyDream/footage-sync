@@ -26,3 +26,8 @@ test("existing renamed Project Items can be suggested by their visible names",()
   const media=[{path:"D:/Media/A001.mp4",name:"Interview"}];
   assert.equal(markerTargets(media,"D:/Markers/interview.txt").suggested,media[0]);
 });
+
+test("bin tree lists each level alphabetically, naturally and case-insensitively, not in Premiere's order (SPEC §20.3)",()=>{
+  const bins=[{id:"v",name:"Video",path:"Video",parentPath:""},{id:"d10",name:"Day 10",path:"Video/Day 10",parentPath:"Video"},{id:"a",name:"audio",path:"audio",parentPath:""},{id:"d2",name:"Day 2",path:"Video/Day 2",parentPath:"Video"},{id:"b",name:"B-roll",path:"B-roll",parentPath:""}];
+  assert.deepEqual(binRows(bins,new Set(["v"])).map(r=>r.bin.name),["audio","B-roll","Video","Day 2","Day 10"]);
+});

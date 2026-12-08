@@ -22,7 +22,7 @@ async function main(){
   await click("expand-group-0");await capture("changes-expanded");await click("file-more-0");await capture("file-menu");await click("menu-dismiss");
   await click("window-more");await capture("window-menu");await click("menu-item-0");await page.locator("#clip-search").waitFor();await click("cancel");await page.locator("#decision-all-original.selected").waitFor();
   assert.equal(await page.locator("dialog").count(),1);await click("tab-links");await click("add");await page.locator("#folder").waitFor();await capture("add-link");
-  await page.locator("#folder input").fill("D:/Media");await click("choose-existing");await page.locator("#project-root").waitFor();await capture("bin-tree");await click("bin-expand-0");await click("bin-select-1");
+  await page.locator("#folder input").fill("D:/Media");await click("choose-existing");await page.locator("#project-root").waitFor();await capture("bin-tree");await click("bin-expand-1");assert.deepEqual(await page.locator("dialog .bin-options .bin-label").allTextContents(),["Exports","Footage","Audio","Video"],"bins alphabetically (SPEC §20.3)");await click("bin-select-3");
   await page.waitForFunction(()=>!document.querySelector("#analyze").disabled);await click("browse");await page.locator("#folder").waitFor();assert.equal(await page.locator("#folder input").inputValue(),"D:/Media");assert.match(await page.locator("#choose-existing").textContent(),/Footage\/Video/);await click("cancel");
   await click("sequence-enabled");assert.equal(await page.evaluate(()=>fixture.c.data.settings.sequenceEnabled),false);await click("sequence-enabled");
   await click("link-menu-0");await click("menu-item-1");await page.locator("#folder-nodes").waitFor();await capture("exclude-subfolders");await page.locator("#folder-sync-1 input").uncheck();await click("save-exclusions");await page.waitForFunction(()=>fixture.c.data.ignored.some(r=>r.origin==="excluded"));assert.equal(await page.evaluate(()=>fixture.c.data.ignored[0].origin),"excluded");
@@ -202,6 +202,27 @@ async function main(){
   await click("menu-item-0");assert.equal(await page.evaluate(()=>window.opened),"D:\\Media\\Day 01\\CamA");
   await file("A002_C001.mp4").getByText("Ask again").click();
   assert.deepEqual(await page.evaluate(()=>window.askedAgain),["media-error|d:/media/day 02/a002_c001.mp4"]);
+  await click("close");
+  // v0.3 (SPEC §8, §20.3): Exclude subfolders — alphabetical tree with files; one file excluded.
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  await page.evaluate(()=>{const {c,ui}=fixture;c.data.ignored=[];c.data.links=[{id:"link",binId:"video",binPath:"Footage/Video",folderPath:"D:/Media",subfolders:true}];c.batch.links=c.data.links;ui.excludeSubfolders(c.data.links[0]);});
+  await page.locator("dialog #folder-nodes .folder-summary-row").first().waitFor();
+  const excludeRow=p=>page.locator("dialog #folder-nodes .folder-summary-row").filter({has:page.locator('[title="D:/Media/'+p+'"]')});
+  assert.deepEqual(await page.locator("dialog #folder-nodes .path").allTextContents(),["Media","2026-03-02","2026-03-25","2026-03-29","2026-09-30","2026-10-01","2026-11-10","2026-11-11","2026-11-19"]);
+  await excludeRow("2026-11-10").locator(".bin-arrow").click();
+  assert.deepEqual(await page.locator("dialog #folder-nodes .file-row .path").allTextContents(),["C0003.MP4","C0010.MP4","C0012.MP4","interview 2.wav","interview 10.wav"]);
+  await excludeRow("2026-11-10/C0010.MP4").locator("input").uncheck();
+  assert.equal(await page.locator("dialog #exclude-summary").textContent(),"1 file excluded · 1 file · 2.2 GB not synced");
+  await page.mouse.move(0,0);
+  await page.locator("dialog").screenshot({path:path.join(v03,"exclude-files.png")});captures.push("v0.3/exclude-files");
+  await page.locator("dialog #folder-filter input").fill("interview");
+  assert.deepEqual(await page.locator("dialog #folder-nodes .path").allTextContents(),["interview 2.wav","interview 10.wav"]);
+  await page.locator("dialog #folder-filter input").fill("");
+  await click("save-exclusions");
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  assert.deepEqual(await page.evaluate(()=>fixture.c.data.ignored),[{path:"D:/Media/2026-11-10/C0010.MP4",kind:"file",linkId:"link",origin:"excluded"}]);
+  await page.evaluate(()=>{fixture.ui.management();});await page.locator("dialog #rows .link-row").first().waitFor();
+  assert.match(await page.locator("dialog #rows .link-row").first().textContent(),/1 file excluded/);
   await click("close");
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress","links tree"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
  }catch(e){console.error(await page.evaluate(()=>({error:window.fixture?.c.error,text:document.querySelector('dialog')?.innerText})));await page.screenshot({path:path.join(out,"failure.png")});throw e;}finally{await browser.close();}

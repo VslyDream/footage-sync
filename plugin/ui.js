@@ -3,7 +3,7 @@ const uxp=require("uxp"), H=require("./host/premiere"), P=require("./core/paths"
 const {MainPanel}=require("./main-panel");
 const {binRows,markerTargets}=require("./core/ui-data");
 const Dates=require("./core/footage-dates");
-const Ignore=require("./core/ignore");
+const Ignore=require("./core/ignore"),Sort=require("./core/sort");
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const button=(id,label,primary=false)=>`<sp-button id="${id}" variant="${primary?"cta":"secondary"}">${label}</sp-button>`;
 const label={"new-folder":"New folder / bin","new-file":"New file","rename-file":"Renamed file","move-file":"Moved file","folder-move":"Renamed / moved folder","reconcile-item":"Move existing item","fragmented":"Fragmented MP4","conflict":"Conflict","unavailable":"Folder unavailable","media-error":"Media not ready","clip-markers":"Add clip markers","marker-choice":"Marker TXT needs review","append-footage":"Append footage + title","sequence-review":"Sequence append needs review","sequence-error":"Sequence destination needs attention"};
@@ -38,13 +38,13 @@ class UI {
   }
   destroy() { this.mainPanel?.destroy(); }
   async chooseProject() {
-    const projects=(await H.openProjects()).sort((a,b)=>Number(/_Footage(?:\.prproj)?$/i.test(b.name))-Number(/_Footage(?:\.prproj)?$/i.test(a.name))||a.name.localeCompare(b.name));
+    const projects=(await H.openProjects()).sort((a,b)=>Number(/_Footage(?:\.prproj)?$/i.test(b.name))-Number(/_Footage(?:\.prproj)?$/i.test(a.name))||Sort.compareText(a.name,b.name));
     return this.modal("Choose import project",this.header("Import project")+`<div class="body"><p>Choose the saved project that owns linked bins and imported media.</p>${projects.map((p,i)=>`<div id="project-${i}" class="option" role="button" tabindex="0"><strong>${esc(p.name)}</strong><p class="path" title="${esc(p.path)}">${esc(p.path)}</p></div>`).join("")||'<p>Open the desired project in Premiere, then return here.</p>'}</div><div class="footer">${button("cancel","Cancel")}</div>`,d=>{this.close(d);projects.forEach((p,i)=>this.bind(d,"project-"+i,()=>d.close({path:p.path,name:p.name})));},{width:720,height:430});
   }
   async chooseSequence(){
     const choices=[];
     for(const project of await H.openProjects())for(const sequence of await project.getSequences())choices.push({projectPath:P.clean(project.path),projectName:project.name,sequenceId:String(sequence.guid),sequenceName:sequence.name});
-    choices.sort((a,b)=>Number(/_Selects(?:\.prproj)?$/i.test(b.projectName)&&b.sequenceName==="Footage")-Number(/_Selects(?:\.prproj)?$/i.test(a.projectName)&&a.sequenceName==="Footage")||a.projectName.localeCompare(b.projectName)||a.sequenceName.localeCompare(b.sequenceName));
+    choices.sort((a,b)=>Number(/_Selects(?:\.prproj)?$/i.test(b.projectName)&&b.sequenceName==="Footage")-Number(/_Selects(?:\.prproj)?$/i.test(a.projectName)&&a.sequenceName==="Footage")||Sort.compareText(a.projectName,b.projectName)||Sort.compareText(a.sequenceName,b.sequenceName));
     return this.modal("Choose Footage sequence",this.header("Footage sequence")+`<div class="body"><p>New video → V1 / A1. Native text on V2 uses the folder date, or its name when no date is found. The checkbox in Links turns appending on or off without forgetting this destination.</p>${choices.map((s,i)=>`<div id="sequence-${i}" class="option" role="button" tabindex="0"><strong>${esc(s.projectName)} → ${esc(s.sequenceName)}</strong><p class="path" title="${esc(s.projectPath)}">${esc(s.projectPath)}</p></div>`).join("")||'<p>Open the desired project and create its Footage sequence in Premiere, then return here.</p>'}</div><div class="footer">${button("cancel","Cancel")}</div>`,d=>{this.close(d);choices.forEach((s,i)=>this.bind(d,"sequence-"+i,()=>d.close(s)));},{width:760,height:500});
   }
   ignoreSource(change,batch){

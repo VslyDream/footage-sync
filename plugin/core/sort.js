@@ -31,12 +31,15 @@ function compareEntries(a,b) {
 const parts=path=>P.clean(path||"").split("/").filter(Boolean);
 // Full paths as a tree reads them: at the first level where they differ, a folder (a path
 // that continues below that level) comes before a file; a folder comes before its contents.
-function comparePaths(a,b) {
-  const x=parts(a),y=parts(b),n=Math.min(x.length,y.length);
+function comparePaths(a,b) {return compareTree({path:a},{path:b});}
+// Same order for {path, folder}: `folder:true` marks a path that is itself a folder (an
+// ignore rule of a folder), so it sorts with the folders of its level.
+function compareTree(a,b) {
+  const x=parts(a?.path),y=parts(b?.path),n=Math.min(x.length,y.length);
   for(let i=0;i<n;i++){
     const order=compareText(x[i],y[i]);
     if(order===0)continue;
-    const xf=i<x.length-1,yf=i<y.length-1;
+    const xf=i<x.length-1||Boolean(a.folder),yf=i<y.length-1||Boolean(b.folder);
     if(xf!==yf)return xf?-1:1;
     return order;
   }
@@ -53,4 +56,4 @@ function compareLevels(a,b) {
 function sortBy(list,key=v=>v,compare=compareText) {
   return [...(list||[])].sort((a,b)=>compare(key(a),key(b)));
 }
-module.exports={compareText,compareEntries,comparePaths,compareLevels,sortBy};
+module.exports={compareText,compareEntries,comparePaths,compareTree,compareLevels,sortBy};

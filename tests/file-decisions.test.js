@@ -38,12 +38,15 @@ function setup({markers,settings={},links}={}) {
   return {c:make(),restart:()=>make(),log,inv,disk,state,counts,sequence,imported:()=>log.filter(c=>["new-file","fragmented"].includes(c.kind)).map(c=>path.basename(c.path))};
 }
 const kinds=batch=>batch.changes.map(c=>c.kind).sort();
-// Runs one 5-second poll of start() with fake timers and waits until it settles.
+// Runs one 5-second poll of start(): the interval callback is captured instead of waiting for
+// real time, and the test awaits that callback itself (scan + automatic apply), so the result
+// never depends on how many event-loop turns the machine needs.
 async function poll(t,c){
-  t.mock.timers.enable({apis:["setInterval"]});
-  c.start();t.mock.timers.tick(5000);
-  for(let i=0;i<200;i++){await new Promise(r=>setImmediate(r));if(!c.busy&&c.ticks>0&&i>20)break;}
-  c.stop();t.mock.timers.reset();
+  let tick=null;
+  const interval=t.mock.method(globalThis,"setInterval",fn=>{tick=fn;return 1;});
+  const clear=t.mock.method(globalThis,"clearInterval",()=>{});
+  try{c.start();assert.equal(typeof tick,"function","start() schedules the 5-second poll");await tick();}
+  finally{c.stop();interval.mock.restore();clear.mock.restore();}
 }
 
 test("fragmented Skip is remembered across a new scan, a closed window and a restart",async()=>{
