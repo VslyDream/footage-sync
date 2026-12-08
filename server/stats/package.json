@@ -1,0 +1,16 @@
+{
+  "name": "footage-sync-stats",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Receiver for Footage Sync usage statistics (Cloudflare Workers + D1).",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

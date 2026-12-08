@@ -1,0 +1,29 @@
+# Cloudflare Worker that receives Footage Sync usage statistics.
+# Step-by-step deployment: README.md in this folder.
+#
+# No account or database identifiers live in this file. Before the first deploy,
+# replace REPLACE_WITH_DATABASE_ID below with the database_id that
+# `npx wrangler d1 create footage-sync-stats` prints. Do not commit that change
+# if you do not want the id in the public repository (it is not a secret, but
+# it is not needed by anyone else either).
+
+name = "footage-sync-stats"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Gives the Worker a free https://footage-sync-stats.<your-subdomain>.workers.dev address.
+workers_dev = true
+
+# Do not keep request logs in Cloudflare: they would contain the request URL
+# (including the summary key) and other request data.
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"                                 # the code reads it as env.DB
+database_name = "footage-sync-stats"
+database_id = "REPLACE_WITH_DATABASE_ID"       # placeholder, see the note above
+migrations_dir = "migrations"
+
+# The summary key is a Worker secret, never a value in this file:
+#   npx wrangler secret put SUMMARY_KEY
