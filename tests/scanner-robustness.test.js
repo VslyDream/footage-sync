@@ -65,7 +65,7 @@ test("1. after the pause a still-hung path is retried once, with a growing pause
 });
 test("1. hung folder listing, MP4 header and marker TXT are each limited",async()=>{
   const tree={...media(),"D:/Media":{dir:true,ino:1,entries:["a.wav","clip.mp4","a.txt","Sub"]},"D:/Media/clip.mp4":{ino:8},"D:/Media/a.txt":{ino:9,text:"00:00:01 x"}};
-  const d=disk(tree),F=loadFilesystem(d.io);
+  const d=disk(tree),F=loadFilesystem(d.io);F.LIMITS.maxScanTimeouts=10; // three hangs in a row would otherwise end this scan early (see the limit test)
   // File info answers; only the listing, the MP4 header and the TXT contents hang.
   const never=new Promise(()=>{});
   d.hang.set("D:/Media/Sub",{promise:never,ops:["readdir"]});

@@ -44,7 +44,9 @@ test("Sync with a fake host raises the counters by the expected amounts",async()
   const autoBatch=await c.scan();assert.equal(autoBatch.changes.filter(ch=>ch.kind==="fragmented").length,1);
   await c.apply(autoBatch,autoBatch.changes.filter(ch=>ch.kind!=="fragmented").map(ch=>ch.id),{},{trigger:"Automatic sync"});
   const q=JSON.parse(await stats.nextPayloadText());
-  assert.equal(q.counters.syncAuto,1);assert.equal(q.counters.fragmentedSkipped,2);assert.equal(q.counters.filesVideo,2);
+  assert.equal(q.counters.syncAuto,1);
+  // SPEC §20.7: a still-waiting fragmented MP4 is counted once per file version, not per Sync.
+  assert.equal(q.counters.fragmentedSeen,2);assert.equal(q.counters.fragmentedSkipped,1);assert.equal(q.counters.filesVideo,2);
 });
 
 test("a failed Sync counts one error and no Sync",async()=>{

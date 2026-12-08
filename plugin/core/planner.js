@@ -79,7 +79,7 @@ function planSync({ links, scans, inventory, records = {} }) {
         const prev = oldIdentities.get(file.identity)[0];
         if (!allPaths.has(P.key(prev.path)) && !unseen(prev.path) && prev.size === file.size) { item = clipById.get(prev.itemId); rename = Boolean(item); }
       }
-      if(file.issue && (!item || rename || item.parentPath!==target)) { add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target}); continue; }
+      if(file.issue && (!item || rename || item.parentPath!==target)) { add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target,...(file.transient?{transient:true}:{})}); continue; }
       if (item) {
         if (claimed.has(item.id)) { add({kind:"conflict",blocking:true,linkId:link.id,path:file.path,message:"Overlapping links target the same Project Item."}); continue; }
         claimed.add(item.id);
@@ -90,7 +90,7 @@ function planSync({ links, scans, inventory, records = {} }) {
       } else {
         const possible = missingFiles.filter(m=>!m.identity || !file.identity || m.identity===file.identity);
         if (possible.length) { add({kind:"conflict",blocking:true,linkId:link.id,path:file.path,message:"A managed source disappeared and this file cannot be identified reliably. Reconnect the existing item before importing."}); continue; }
-        if (file.issue) add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target});
+        if (file.issue) add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target,...(file.transient?{transient:true}:{})});
         else add({kind:file.fragmented ? "fragmented" : "new-file",blocking:Boolean(file.fragmented),linkId:link.id,path:file.path,target,file,message:file.fragmented ? "Fragmented MP4 requires a decision before import." : ""});
       }
       next[link.id].files.push({...file,itemId:item?.id||null,target});

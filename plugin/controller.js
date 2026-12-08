@@ -5,6 +5,7 @@ const {willAppend}=require("./core/process-view");
 const Dates=require("./core/footage-dates");
 const Ignore=require("./core/ignore");
 const {countChanges}=require("./core/changes-view");
+const Decisions=require("./core/file-decisions");
 // Usage statistics only observe: every call goes through track(), never throws, is never awaited.
 let StatsHost=null;try{StatsHost=require("./host/stats");}catch(_){/* Statistics are optional. */}
 const AUDIO=/\.(wav|mp3|aac|m4a|aif|aiff|flac|ogg)$/i;
@@ -27,7 +28,7 @@ function emptyMarkerReceipts(previous,warnings,inventory){
   return receipts;
 }
 class Controller {
-  constructor(options={}) { this.stats=options.stats!==undefined?options.stats:StatsHost; this.problemKinds=[]; this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; this.markerFailures=new Map(); }
+  constructor(options={}) { this.stats=options.stats!==undefined?options.stats:StatsHost; this.problemKinds=[]; this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; }
   onChange(fn) { this.listeners.push(fn); }
   track(name,...args) {
     try{const result=this.stats?.[name]?.(...args);if(result&&typeof result.then==="function")Promise.resolve(result).catch(()=>{});}catch(_){/* Statistics never affect Sync. */}
@@ -40,7 +41,7 @@ class Controller {
         if(c.timeline)timelineClips++;
         if(c.kind==="clip-markers")markers+=Number(c.markers)||0;
       }
-      for(const c of fresh.changes)if(c.kind==="fragmented"){this.track("recordFragmented","seen");this.track("recordFragmented",imported.has(P.key(c.path))?"original":"skip");}
+      for(const label of fresh.fragmentedEvents||[])this.track("recordFragmented",label);
       this.track("recordSync",{mode:options.trigger==="Automatic sync"?"auto":"manual",files,timelineClips,markers,ms});
       this.track("recordSettings",{links:this.data.links.length,timeline:Boolean(Dates.enabled(this.data.settings)),auto:this.data.settings.mode==="AUTO"});
       this.track("flush");
@@ -76,7 +77,7 @@ class Controller {
     // Read identity only from the freshly resolved object; the previous native
     // wrapper may already be invalid and throw even when reading its guid.
     const id=String(project.guid),path=P.clean(project.path);
-    if(P.key(path)!==P.key(this.path)||id!==this.projectId) { this.data=await Store.load(path);this.path=path;this.batch=null;this.error=null;this.lastOperation=null;this.markerFailures.clear(); }
+    if(P.key(path)!==P.key(this.path)||id!==this.projectId) { this.data=await Store.load(path);this.path=path;this.batch=null;this.error=null;this.lastOperation=null; }
     this.project=project;this.projectId=id;return project;
   }
   async selectProject(binding) {
@@ -84,7 +85,7 @@ class Controller {
     const project=await H.resolveProject(binding),data=await Store.load(project.path);
     const workspace={version:1,importProject:{path:P.clean(project.path),name:project.name}};
     await Store.saveWorkspace(workspace);this.workspace=workspace;this.project=project;this.projectId=String(project.guid);this.path=P.clean(project.path);this.data=data;
-    this.batch=null;this.error=null;this.lastOperation=null;this.operation=null;this.markerFailures.clear();this.emit();
+    this.batch=null;this.error=null;this.lastOperation=null;this.operation=null;this.emit();
   }
   async selectSequence(target){
     if(this.busy)throw new Error("Wait for the current sync to finish.");
@@ -138,7 +139,8 @@ class Controller {
       try{
         const label=Dates.folderLabel(change.path);
         queued.set(key,queued.get(key)||{key,path:change.path,date:label.text,labelKind:label.kind,target});
-        if(label.warning){plan.sequenceWarnings.push({path:change.path,message:label.warning});this.warn(label.warning,change.path,"sequence");}
+        // Warned once the batch is final, unless acknowledged for this file version (SPEC §20.1).
+        if(label.warning)plan.sequenceWarnings.push({path:change.path,message:label.warning,decision:{kind:"folder-date",path:change.path,version:Decisions.fileVersion(change.file)}});
       }catch(e){plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:change.path,entry:{key,path:change.path,target},message:e.message});}
     }
     const observed=(this.data.sequenceObserved||[]).filter(entry=>!Ignore.matches(entry.path,this.data.ignored)&&!skipped.has(entry.key)&&JSON.stringify(entry.target)===JSON.stringify(target));
@@ -165,7 +167,7 @@ class Controller {
       }
     }
     for(const entry of [...queued.values()].sort(Dates.compare)){
-      const fail=message=>{plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:entry.path,entry,message});this.warn(message,entry.path,"sequence");};
+      const fail=message=>{plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:entry.path,entry,message});};
       if(error){fail(error);continue;}
       if(JSON.stringify(entry.target)!==JSON.stringify(target)){fail("This pending append belongs to another sequence target. Keep or skip it before changing destinations.");continue;}
       if(state.ledger.imports.some(r=>r.key===entry.key)){
@@ -211,7 +213,6 @@ class Controller {
       // It is persisted with the next explicit settings/link/sync checkpoint.
       if(!scans[link.id].error&&!scans[link.id].ignored)link.lastAvailable=new Date().toISOString();
       if(scans[link.id].error)this.warn(scans[link.id].error,link.folderPath,scans[link.id].errorKind||"scan-error");
-      for(const file of scans[link.id].files)if(file.issue)this.warn(file.issue,file.path,file.issueKind||"scan-error");
     }
     await this.assertContext(path,projectId);
     this.progress("Comparing disk and Premiere");
@@ -219,22 +220,86 @@ class Controller {
     for(const change of plan.changes) if(change.kind==="fragmented" && this.data.settings.mp4==="NONE") change.blocking=false;
     this.progress("Checking marker TXT files");
     const markers=await Markers.analyze({inventory:inv,scans,plan,data:this.data,scanner:this.scanner,onProgress:detail=>this.progress("Checking marker TXT files",detail)});
+    const store=this.data.fileDecisions||{};
     for(const change of markers.changes) {
-      const failure=this.markerFailures.get(P.key(change.path)),signature=JSON.stringify([change.source.signature,change.source.revision]);
-      if(failure?.signature===signature)markers.warnings.push({path:change.path,txtPath:change.source.path,message:failure.message});
+      // A marker import that failed for this TXT version is not retried until the TXT
+      // changes or is chosen again; the failure survives a restart (SPEC §20.1).
+      const signature=JSON.stringify([change.source.signature,change.source.revision]),failure=store[Decisions.key("marker-failure",change.path)];
+      if(failure?.version===signature)markers.warnings.push({path:change.path,txtPath:change.source.path,message:failure.message,failure:{kind:"marker-failure",path:change.path,version:signature},decision:{kind:"marker-txt",path:change.path,version:"applied:"+signature}});
       else plan.changes.push({...change,id:String(plan.changes.length)});
     }
     await this.assertContext(path,projectId);
-    for(const change of plan.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error"].includes(change.kind))this.warn(change.message||change.kind,change.path,change.kind);
-    for(const warning of markers.warnings)this.warn(warning.message,warning.txtPath||warning.path,"marker-txt");
     const timeline=await this.sequencePlan(plan,scans,path);
-    plan.hasBlocking=plan.changes.some(c=>c.blocking);
-    return {...plan,links,scans,inventory:inv,projectPath:path,projectId,timeline,media:markers.media.map(m=>({...m,projectPath:path,projectId})),warnings:markers.warnings};
+    const batch={...plan,links,scans,inventory:inv,projectPath:path,projectId,timeline,media:markers.media.map(m=>({...m,projectPath:path,projectId})),warnings:markers.warnings};
+    // Versions seen before remembered decisions hide anything: used to prune stale entries.
+    Object.defineProperty(batch,"observed",{value:Decisions.observe(batch),enumerable:false});
+    Decisions.applyToBatch(batch,store);
+    for(const change of batch.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error","scan-slow","sequence-error"].includes(change.kind)&&!change.transient)this.warn(change.message||change.kind,change.path,change.kind==="sequence-error"?"sequence":change.kind);
+    for(const warning of batch.warnings)if(!warning.transient)this.warn(warning.message,warning.txtPath||warning.path,"marker-txt");
+    for(const warning of batch.sequenceWarnings||[])this.warn(warning.message,warning.path,"sequence");
+    return batch;
+  }
+  // Drops remembered decisions whose problem a full scan no longer shows: the file is gone,
+  // changed or fixed. Links that were not read completely keep their entries.
+  async pruneDecisions(batch) {
+    const store=this.data.fileDecisions;
+    if(!store||!batch?.observed||batch.projectId!==this.projectId)return;
+    const scope={roots:[],unobserved:[],known:this.data.links.map(link=>P.resolve(P.dirname(batch.projectPath),link.folderPath))};
+    for(const link of this.data.links){
+      const scan=batch.scans?.[link.id];
+      if(link.paused||!scan||scan.error||scan.ignored)continue;
+      scope.roots.push(P.resolve(P.dirname(batch.projectPath),link.folderPath));
+      for(const problem of scan.problems||[])if(problem.unobserved)scope.unobserved.push(problem.path);
+    }
+    const next=Decisions.prune(store,batch.observed,scope);
+    if(next===store)return;
+    this.data.fileDecisions=next;batch.skipped=Decisions.list(next);
+    try{await this.persist();}catch(_){/* Retried after the next full scan. */}
+  }
+  // SPEC §20.1 API. Remembers a decision for the given changes/warnings of `batch`:
+  // "skip" (UI "defer" = Skip this time), "original" (fragmented MP4) or "acknowledged"
+  // (a warning). The batch and the current batch are updated in place. Never rejects:
+  // a failure is shown as the controller error and returns false.
+  async rememberDecisions(batch,items,value) {
+    const decision=value==="defer"?"skip":value;
+    try{
+      if(!["skip","original","acknowledged"].includes(decision))return false;
+      if(!await this.context())throw new Error("Choose an import project first.");
+      if(batch?.projectPath&&(P.key(batch.projectPath)!==P.key(this.path)||batch.projectId!==this.projectId))throw new Error("The selected import project changed or was reopened. Scan again.");
+      const previous=this.data.fileDecisions||{},events=[];let store=previous;
+      for(const item of [].concat(items||[])){
+        const r=Decisions.ref(item);
+        if(!r||decision==="original"&&r.kind!=="fragmented")continue;
+        store=Decisions.remember(store,r,decision,{message:item.message||""});
+        if(r.kind==="fragmented"&&decision==="skip")for(const label of ["seen","skip"]){const counted=Decisions.countOnce(store,r,label);store=counted.store;if(counted.counted)events.push(label);}
+      }
+      if(store===previous)return false;
+      this.data.fileDecisions=store;
+      try{await this.persist();}catch(e){this.data.fileDecisions=previous;throw e;}
+      for(const b of new Set([batch,this.batch]))if(b?.changes&&b.projectId===this.projectId)Decisions.applyToBatch(b,store);
+      for(const label of events)this.track("recordFragmented",label);
+      this.emit();return true;
+    }catch(e){this.error=e.message;this.emit();return false;}
+  }
+  // Skipped (N): [{key,path,kind,decision:"skip"|"acknowledged",at,message}], sorted by path.
+  skippedFiles() { return Decisions.list(this.data.fileDecisions); }
+  // Ask again for one key, a list of keys, or every skipped entry (no argument). The
+  // question returns on the scan that follows immediately (or the next poll when busy).
+  async askAgain(keys) {
+    if(!await this.context())throw new Error("Choose an import project first.");
+    const previous=this.data.fileDecisions||{},next=Decisions.forget(previous,keys===undefined?undefined:[].concat(keys));
+    if(next===previous)return false;
+    this.data.fileDecisions=next;
+    try{await this.persist();}catch(e){this.data.fileDecisions=previous;throw e;}
+    if(this.batch)this.batch.skipped=Decisions.list(next);
+    this.emit();
+    if(!this.busy)await this.scan(undefined,true).catch(e=>{this.error=e.message;this.emit();});
+    return true;
   }
   async scan(links,background=false) {
     if(this.busy) {if(links)throw new Error("Wait for the current sync to finish before analyzing links.");return this.batch;}
     this.begin(links?"Analyze links":"Scan");let failure;
-    try { const batch=await this.analyze(links);if(!links)this.batch=batch;this.error=null;return batch; }
+    try { const batch=await this.analyze(links);if(!links){this.batch=batch;await this.pruneDecisions(batch);}this.error=null;return batch; }
     catch(e) { failure=e.message;this.error=e.message; throw e; }
     finally { await this.finish(failure,background); }
   }
@@ -267,7 +332,9 @@ class Controller {
       const filesOnly=options.filesOnly===true;
       const signature=b=>JSON.stringify([filesOnly?null:b.timeline,b.changes.filter(c=>!filesOnly||!sequenceChange(c)).map(c=>[c.kind,c.path,c.from,c.target,c.itemId,c.file?.size,c.file?.mtime,c.file?.identity,c.source?.path,c.source?.signature,c.source?.revision,c.source?.size,c.source?.mtime,c.source?.identity,c.expected,c.pendingMode,c.entry?.key,c.entry?.attempt,c.entry?.failure,c.checkpoint])]);
       if(signature(fresh)!==signature(batch)) throw new Error("Sources or project changed after analysis. Review the updated batch.");
-      const chosen=(selected ? fresh.changes.filter(c=>selected.includes(c.id)) : fresh.changes).filter(c=>!filesOnly||!sequenceChange(c));
+      // Without a selection Sync applies everything except problems of single paths and
+      // self-resolving waits (SPEC §20.2); a decision item still stops it below.
+      const chosen=(selected ? fresh.changes.filter(c=>selected.includes(c.id)) : Decisions.unattended(fresh.changes)).filter(c=>!filesOnly||!sequenceChange(c));
       for(const c of chosen) {
         const target=c.kind==="new-folder"?P.dirname(c.path):c.target;
         if(target&&fresh.changes.some(parent=>parent.kind==="new-folder"&&parent!==c&&P.within(target,parent.path)&&!chosen.some(v=>v.id===parent.id)))throw new Error("Select the required parent bin before applying this change: "+c.path);
@@ -355,7 +422,7 @@ class Controller {
             applied+=result.added;await this.persist();if(result.added)completedChanges.push({kind:"clip-markers",path:change.path,txtPath:change.source.path,markers:result.added});
           }catch(e){
             await this.assertContext(batch.projectPath,batch.projectId);
-            this.markerFailures.set(P.key(change.path),{signature:JSON.stringify([change.source.signature,change.source.revision]),message:e.message});
+            this.data.fileDecisions={...(this.data.fileDecisions||{}),[Decisions.key("marker-failure",change.path)]:{kind:"marker-failure",path:P.clean(change.path),version:JSON.stringify([change.source.signature,change.source.revision]),decision:"failed",at:new Date().toISOString(),message:e.message}};
             markerWarnings.push({path:change.path,txtPath:change.source.path,message:e.message});
             this.warn(e.message,change.source.path,"marker-txt");
           }
@@ -377,6 +444,7 @@ class Controller {
       this.checkpoint(fresh,after);
       // A deferred or failed import has no verified clip for its empty TXT.
       const receipts=emptyMarkerReceipts(this.data.emptyMarkerReceipts,fresh.warnings,after);
+      fresh.fragmentedEvents=this.countFragmented(fresh,completedChanges);
       this.data.history.unshift({...run,count:countChanges(completedChanges),changes:completedChanges,duration:Date.now()-this.operation.startedAt,status:"completed",message:applied?"Sync completed":fresh.changes.length?"No changes applied":"Everything is up to date"});historySaved=true;
       this.data.history=this.data.history.slice(0,30);
       await this.persist(receipts===this.data.emptyMarkerReceipts?this.data:{...this.data,emptyMarkerReceipts:receipts});
@@ -392,7 +460,24 @@ class Controller {
     if(entry.projectPath)await this.assertContext(entry.projectPath,entry.projectId);
     await this.context();this.data.markerSources??={};
     this.data.markerSources[entry.itemId||P.key(entry.path)]={path:P.clean(path),revision:Date.now()};
-    this.markerFailures.delete(P.key(entry.path));await this.persist();
+    const store=this.data.fileDecisions;
+    if(store)this.data.fileDecisions=Decisions.forget(store,[Decisions.key("marker-failure",entry.path),Decisions.key("marker-txt",entry.path)]);
+    await this.persist();
+  }
+  // Statistics: a fragmented MP4 is counted as seen, imported or skipped once per file
+  // version, not on every Sync that finds it still waiting (SPEC §20.7).
+  countFragmented(fresh,completedChanges) {
+    const events=[];
+    try{
+      const imported=new Set(completedChanges.filter(c=>["new-file","fragmented"].includes(c.kind)).map(c=>P.key(c.path)));
+      let store=this.data.fileDecisions||{};
+      for(const c of fresh.changes)if(c.kind==="fragmented"){
+        const r=Decisions.ref(c);
+        for(const label of ["seen",imported.has(P.key(c.path))?"original":"skip"]){const counted=Decisions.countOnce(store,r,label);store=counted.store;if(counted.counted)events.push(label);}
+      }
+      if(events.length)this.data.fileDecisions=store;
+    }catch(_){return [];/* Statistics never affect Sync. */}
+    return events;
   }
   checkpoint(plan,after) {
     const owners=new Map();
@@ -426,7 +511,8 @@ class Controller {
     this.timer=setInterval(async()=>{
       this.ticks++;
       if(this.busy||this.dialogOpen) return;
-      try { await this.scan(undefined,true); if(this.data.settings.mode==="AUTO" && this.batch?.changes.length && !this.batch.hasBlocking) await this.apply(this.batch,undefined,{}, {trigger:"Automatic sync"}); }
+      // A problem of one path does not hold back the rest; a decision item does (SPEC §6, §20.2).
+      try { await this.scan(undefined,true); if(this.data.settings.mode==="AUTO" && this.batch && !this.batch.autoWaits && Decisions.unattended(this.batch.changes).length) await this.apply(this.batch,undefined,{}, {trigger:"Automatic sync"}); }
       catch(e) { this.error=e.message; this.emit(); }
     },5000);
   }
