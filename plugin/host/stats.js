@@ -23,7 +23,7 @@
 const Core=require("../core/stats");
 
 // Receiver address, e.g. "https://stats.example.com". Empty: nothing is sent.
-const ENDPOINT="";
+const ENDPOINT="https://footage-sync-stats.roliki2222222.workers.dev";
 const FILE="stats.json";
 const FLUSH_INTERVAL_MS=30*1000;
 const SEND_TIMEOUT_MS=10*1000;

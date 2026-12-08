@@ -18,7 +18,8 @@
     "localFileSystem": "fullAccess",
     "network": {
       "domains": [
-        "https://api.github.com"
+        "https://api.github.com",
+        "https://footage-sync-stats.roliki2222222.workers.dev"
       ]
     },
     "launchProcess": { "schemes": ["https"], "extensions": [""] },

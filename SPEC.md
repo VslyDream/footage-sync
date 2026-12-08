@@ -182,6 +182,8 @@ Items, требующие решения (blocking; во вкладке Changes 
 
 [LOCKED — user decision 2026-11-06] Batch с хотя бы одним item, требующим решения, не применяется автоматически целиком, включая его safe-часть. Он ждёт во вкладке Changes; Main Panel показывает attention (§10). Применение — через `Apply` после решений, по общим правилам §11.
 
+[LOCKED — user decision 2026-12-09, narrows the rule above] Fragmented MP4 без решения и проблемы отдельных путей (§20.1–§20.2) больше не удерживают остальной batch в режиме `Automatically`: остальные файлы применяются автоматически, а такой файл ждёт в `Needs you` вместе со своей зависимой выкладкой на таймлайн; attention на Main Panel сохраняется. Marker TXT choice, sequence review, конфликты и недоступная цель импорта удерживают batch как раньше.
+
 [SPIKE] Требуется проверить, может ли AUTO надёжно работать, когда plugin panel закрыта/скрыта, пока Premiere открыт.
 
 ### Placement in UI
