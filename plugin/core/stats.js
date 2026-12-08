@@ -16,7 +16,7 @@ const DAY_RE=/^\d{4}-\d{2}-\d{2}$/;
 // The plugin's own list of problem kinds. Anything else is counted as `other`.
 const PROBLEM_KINDS=Object.freeze([
   "fragmented","media-error","conflict","unavailable","marker-txt","sequence","bin-missing",
-  "scan","scan-timeout","import","timeline","relink","project","permission","sync","other"
+  "scan","scan-timeout","scan-error","import","timeline","relink","project","permission","sync","other"
 ]);
 const COUNTER_KEYS=Object.freeze([
   "syncManual","syncAuto","filesVideo","filesAudio","filesOther","timelineClips","markersAdded",
@@ -78,7 +78,7 @@ function recordSync(state,{mode,files,timelineClips,markers,ms}={}) {
   return state;
 }
 function recordScan(state,{ms,timeouts}={}) {
-  state.timing.scanCount=add(state.timing.scanCount,1);state.timing.scanMsTotal=add(state.timing.scanMsTotal,ms);
+  if(ms!==undefined){state.timing.scanCount=add(state.timing.scanCount,1);state.timing.scanMsTotal=add(state.timing.scanMsTotal,ms);}
   state.counters.scanTimeouts=add(state.counters.scanTimeouts,timeouts);
   return state;
 }

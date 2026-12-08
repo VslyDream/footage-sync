@@ -1,10 +1,13 @@
 "use strict";
-const H=require("./host/premiere"), Store=require("./host/store"), P=require("./core/paths"), {Scanner}=require("./host/filesystem"), {planSync,groupBy}=require("./core/planner"), Markers=require("./host/marker-service");
+const H=require("./host/premiere"), Store=require("./host/store"), P=require("./core/paths"), Scan=require("./host/filesystem"), {Scanner}=Scan, {planSync,groupBy}=require("./core/planner"), Markers=require("./host/marker-service");
 const {Progress}=require("./core/progress");
 const {willAppend}=require("./core/process-view");
 const Dates=require("./core/footage-dates");
 const Ignore=require("./core/ignore");
 const {countChanges}=require("./core/changes-view");
+// Usage statistics only observe: every call goes through track(), never throws, is never awaited.
+let StatsHost=null;try{StatsHost=require("./host/stats");}catch(_){/* Statistics are optional. */}
+const AUDIO=/\.(wav|mp3|aac|m4a|aif|aiff|flac|ogg)$/i;
 const sequenceChange=c=>["append-footage","sequence-review","sequence-error"].includes(c.kind);
 function emptyMarkerReceipts(previous,warnings,inventory){
   const empty=(warnings||[]).filter(w=>w.emptyVersion);
@@ -24,21 +27,41 @@ function emptyMarkerReceipts(previous,warnings,inventory){
   return receipts;
 }
 class Controller {
-  constructor() { this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; this.markerFailures=new Map(); }
+  constructor(options={}) { this.stats=options.stats!==undefined?options.stats:StatsHost; this.problemKinds=[]; this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; this.markerFailures=new Map(); }
   onChange(fn) { this.listeners.push(fn); }
-  begin(label) { this.busy=true;this.operation=new Progress(label);this.lastProgressEmit=0;this.emit(); }
+  track(name,...args) {
+    try{const result=this.stats?.[name]?.(...args);if(result&&typeof result.then==="function")Promise.resolve(result).catch(()=>{});}catch(_){/* Statistics never affect Sync. */}
+  }
+  recordSyncStats(fresh,completedChanges,options,ms) {
+    try{
+      const files={video:0,audio:0,other:0};let timelineClips=0,markers=0;const imported=new Set();
+      for(const c of completedChanges){
+        if(["new-file","fragmented"].includes(c.kind)){files[Dates.VIDEO.test(c.path)?"video":AUDIO.test(c.path)?"audio":"other"]++;imported.add(P.key(c.path));}
+        if(c.timeline)timelineClips++;
+        if(c.kind==="clip-markers")markers+=Number(c.markers)||0;
+      }
+      for(const c of fresh.changes)if(c.kind==="fragmented"){this.track("recordFragmented","seen");this.track("recordFragmented",imported.has(P.key(c.path))?"original":"skip");}
+      this.track("recordSync",{mode:options.trigger==="Automatic sync"?"auto":"manual",files,timelineClips,markers,ms});
+      this.track("recordSettings",{links:this.data.links.length,timeline:Boolean(Dates.enabled(this.data.settings)),auto:this.data.settings.mode==="AUTO"});
+      this.track("flush");
+    }catch(_){/* Statistics never affect Sync. */}
+  }
+  begin(label) { this.problemKinds=[];this.busy=true;this.operation=new Progress(label);this.lastProgressEmit=0;this.emit(); }
   progress(phase,detail) {
     if(!this.busy||!this.operation)return;
     const changed=this.operation.phase!==phase || (detail?.unit==="videos" && this.operation.completed!==detail.completed);this.operation.update(phase,detail);
     if(changed||Date.now()-this.lastProgressEmit>100){this.lastProgressEmit=Date.now();this.emit();}
   }
-  warn(message,path) {
+  warn(message,path,kind="other") {
     if(Ignore.matches(path,this.data.ignored))return;
     if(!this.busy||!this.operation)return;
     const count=this.operation.warnings.length;this.operation.warn(message,path);
-    if(this.operation.warnings.length!==count)this.emit();
+    if(this.operation.warnings.length!==count){this.problemKinds.push(kind);this.emit();}
   }
   async finish(error,background=false) {
+    // Background polling repeats the same warnings every few seconds; count only user-visible operations.
+    if(!background){for(const kind of this.problemKinds)this.track("recordProblem",kind,"warning");if(error)this.track("recordProblem",this.operation?.label==="Sync"?"sync":"scan","error");}
+    this.problemKinds=[];
     this.operation?.finish(error);this.busy=false;
     if(background&&!error&&this.lastOperation?.status==="failed"&&this.lastOperation.label==="Scan"&&this.lastOperation.phase==="Opening project")this.lastOperation=null;
     if(background&&!error&&!this.operation?.warnings.length)this.operation=this.lastOperation||this.operation;
@@ -115,7 +138,7 @@ class Controller {
       try{
         const label=Dates.folderLabel(change.path);
         queued.set(key,queued.get(key)||{key,path:change.path,date:label.text,labelKind:label.kind,target});
-        if(label.warning){plan.sequenceWarnings.push({path:change.path,message:label.warning});this.warn(label.warning,change.path);}
+        if(label.warning){plan.sequenceWarnings.push({path:change.path,message:label.warning});this.warn(label.warning,change.path,"sequence");}
       }catch(e){plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:change.path,entry:{key,path:change.path,target},message:e.message});}
     }
     const observed=(this.data.sequenceObserved||[]).filter(entry=>!Ignore.matches(entry.path,this.data.ignored)&&!skipped.has(entry.key)&&JSON.stringify(entry.target)===JSON.stringify(target));
@@ -142,7 +165,7 @@ class Controller {
       }
     }
     for(const entry of [...queued.values()].sort(Dates.compare)){
-      const fail=message=>{plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:entry.path,entry,message});this.warn(message,entry.path);};
+      const fail=message=>{plan.changes.push({id:String(plan.changes.length),kind:"sequence-error",blocking:true,path:entry.path,entry,message});this.warn(message,entry.path,"sequence");};
       if(error){fail(error);continue;}
       if(JSON.stringify(entry.target)!==JSON.stringify(target)){fail("This pending append belongs to another sequence target. Keep or skip it before changing destinations.");continue;}
       if(state.ledger.imports.some(r=>r.key===entry.key)){
@@ -166,6 +189,15 @@ class Controller {
     this.project=p;
   }
   async analyze(links) {
+    let started=Date.now(),timeouts=0,ok=false;
+    try{timeouts=Scan.scanTimeouts?.()||0;}catch(_){}
+    try{const result=await this.inspect(links);ok=true;return result;}
+    finally{
+      let added=0;try{added=Math.max(0,(Scan.scanTimeouts?.()||0)-timeouts);}catch(_){}
+      if(ok)this.track("recordScan",{ms:Date.now()-started,timeouts:added});else if(added)this.track("recordScan",{timeouts:added});
+    }
+  }
+  async inspect(links) {
     this.progress("Opening project");
     const project=await this.context(); if(!project) throw new Error("Choose the import project in Links before syncing.");
     links??=this.data.links;
@@ -178,8 +210,8 @@ class Controller {
       // Remember a successful observation without writing the sidecar every poll.
       // It is persisted with the next explicit settings/link/sync checkpoint.
       if(!scans[link.id].error&&!scans[link.id].ignored)link.lastAvailable=new Date().toISOString();
-      if(scans[link.id].error)this.warn(scans[link.id].error,link.folderPath);
-      for(const file of scans[link.id].files)if(file.issue)this.warn(file.issue,file.path);
+      if(scans[link.id].error)this.warn(scans[link.id].error,link.folderPath,scans[link.id].errorKind||"scan-error");
+      for(const file of scans[link.id].files)if(file.issue)this.warn(file.issue,file.path,file.issueKind||"scan-error");
     }
     await this.assertContext(path,projectId);
     this.progress("Comparing disk and Premiere");
@@ -193,8 +225,8 @@ class Controller {
       else plan.changes.push({...change,id:String(plan.changes.length)});
     }
     await this.assertContext(path,projectId);
-    for(const change of plan.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error"].includes(change.kind))this.warn(change.message||change.kind,change.path);
-    for(const warning of markers.warnings)this.warn(warning.message,warning.txtPath||warning.path);
+    for(const change of plan.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error"].includes(change.kind))this.warn(change.message||change.kind,change.path,change.kind);
+    for(const warning of markers.warnings)this.warn(warning.message,warning.txtPath||warning.path,"marker-txt");
     const timeline=await this.sequencePlan(plan,scans,path);
     plan.hasBlocking=plan.changes.some(c=>c.blocking);
     return {...plan,links,scans,inventory:inv,projectPath:path,projectId,timeline,media:markers.media.map(m=>({...m,projectPath:path,projectId})),warnings:markers.warnings};
@@ -299,7 +331,7 @@ class Controller {
           }catch(e){
             await this.assertContext(batch.projectPath,batch.projectId);
             entry.failure=e.message;queue.set(entry.key,entry);this.data.sequenceQueue=[...queue.values()];await this.persist();
-            sequenceWarnings.push({path:entry.path,message:e.message});this.warn("Media imported; sequence append needs review: "+e.message,entry.path);
+            sequenceWarnings.push({path:entry.path,message:e.message});this.warn("Media imported; sequence append needs review: "+e.message,entry.path,"timeline");
           }
           if(appending){videosProcessed++;timelineProgress();}
           completed++;continue;
@@ -325,7 +357,7 @@ class Controller {
             await this.assertContext(batch.projectPath,batch.projectId);
             this.markerFailures.set(P.key(change.path),{signature:JSON.stringify([change.source.signature,change.source.revision]),message:e.message});
             markerWarnings.push({path:change.path,txtPath:change.source.path,message:e.message});
-            this.warn(e.message,change.source.path);
+            this.warn(e.message,change.source.path,"marker-txt");
           }
           completed++;
           continue;
@@ -351,6 +383,7 @@ class Controller {
       if(receipts)this.data.emptyMarkerReceipts=receipts;
       this.error=null; this.batch=await this.analyze();
       this.progress("Sync finished",{completed:chosen.length,total:chosen.length});
+      this.recordSyncStats(fresh,completedChanges,options,Date.now()-this.operation.startedAt);
     } catch(e) { failure=e.message;this.error=e.message;if(!historySaved&&this.path){this.data.history.unshift({...run,time:run?.time||new Date().toISOString(),count:countChanges(completedChanges),changes:completedChanges,duration:Date.now()-this.operation.startedAt,status:"failed",error:e.message,errorPath:this.operation.current,stage:this.operation.phase,message:"Sync failed"});this.data.history=this.data.history.slice(0,30);if(mutationStarted)try{await this.persist();}catch(_){/* Preserve the original failure. */}}throw e; }
     finally { await this.finish(failure); }
   }
@@ -389,6 +422,7 @@ class Controller {
   }
   start() {
     if(this.timer) return;
+    this.track("maybeSend");
     this.timer=setInterval(async()=>{
       this.ticks++;
       if(this.busy||this.dialogOpen) return;
