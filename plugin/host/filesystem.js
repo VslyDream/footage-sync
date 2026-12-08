@@ -2,6 +2,34 @@
 const fs=require("./io"), P=require("../core/paths"), {parseMarkers,signature}=require("../core/markers");
 const MEDIA=/\.(mp4|mov|m4v|mxf|avi|mkv|webm|mts|m2ts|wav|mp3|aac|m4a|aif|aiff|flac|ogg|png|jpg|jpeg|tif|tiff|psd|exr|bmp)$/i;
 const yieldUI=()=>new Promise(r=>setTimeout(r,0));
+// One time limit for every disk operation of the scanner. A native call cannot be
+// cancelled: after the limit the scanner stops waiting for it, remembers the path
+// as "not answering" and starts nothing new on that path until the old call settles
+// or the pause passes (the pause doubles per consecutive timeout, up to maxPauseMs),
+// so hung native calls cannot pile up. Tests shorten these values.
+const LIMITS={timeoutMs:10000,pauseMs:30000,maxPauseMs:600000};
+const stuck=new Map(), stats={timeouts:0}, timeoutListeners=new Set();
+function onScanTimeout(fn){timeoutListeners.add(fn);return ()=>timeoutListeners.delete(fn);}
+function scanTimeouts(){return stats.timeouts;}
+function resetScanLimits(){stuck.clear();stats.timeouts=0;}
+function timeoutError(path,op,message){const e=new Error(message);e.code="scan-timeout";e.path=P.clean(path);e.op=op;return e;}
+function limited(path,op,run) {
+  const key=P.key(path), previous=stuck.get(key), now=Date.now();
+  if(previous&&now<previous.until)return Promise.reject(timeoutError(path,op,"The disk did not answer an earlier request for this path. It is retried after a pause."));
+  return new Promise((resolve,reject)=>{
+    let expired=false;
+    const timer=setTimeout(()=>{
+      expired=true;
+      const strikes=(previous?.strikes||0)+1, entry={strikes,until:Date.now()+Math.min(LIMITS.maxPauseMs,LIMITS.pauseMs*2**(strikes-1))};
+      stuck.set(key,entry);done.entry=entry;stats.timeouts++;
+      for(const fn of timeoutListeners)try{fn({path:P.clean(path),op,count:stats.timeouts});}catch(_){/* A listener never breaks scanning. */}
+      reject(timeoutError(path,op,"The disk did not answer within "+Math.round(LIMITS.timeoutMs/1000)+" s ("+op+")."));
+    },LIMITS.timeoutMs);
+    const done={entry:null}, settle=()=>{clearTimeout(timer);if(done.entry&&stuck.get(key)===done.entry)stuck.delete(key);else if(!expired&&stuck.get(key)===previous)stuck.delete(key);};
+    Promise.resolve().then(run).then(value=>{settle();if(!expired)resolve(value);},error=>{settle();if(!expired)reject(error);});
+  });
+}
+const missing=e=>e?.code==="ENOENT"||/no such|not found|does not exist/i.test(e?.message||"");
 function identity(stat) {
   // Never use filename/size as proof of identity. Unsupported/unsafe inode values disable matching.
   const ino=Number(stat.ino); if(!Number.isSafeInteger(ino)||ino<=0 || stat.dev===undefined) return null;
@@ -40,73 +68,103 @@ async function fragmented(path,size) {
     return false;
   } finally { await fs.close(fd); }
 }
+const lstat=path=>limited(path,"read file info",()=>fs.lstat(path));
 class Scanner {
   constructor() { this.cache=new Map(); }
   async validate(file) {
-    const st=await fs.lstat(file.path), mtime=Number(st.mtimeMs || new Date(st.mtime).getTime());
+    const st=await lstat(file.path), mtime=Number(st.mtimeMs || new Date(st.mtime).getTime());
     if(!st.isFile() || Number(st.size)!==file.size || mtime!==file.mtime || (file.identity && identity(st)!==file.identity)) throw new Error("Source changed after analysis. Scan again.");
   }
   async txt(path) {
     try {
-      const st=await fs.lstat(path), size=Number(st.size),mtime=Number(st.mtimeMs||new Date(st.mtime).getTime());
+      const st=await lstat(path), size=Number(st.size),mtime=Number(st.mtimeMs||new Date(st.mtime).getTime());
       const source={path:P.clean(path),size,mtime,identity:identity(st)};
       if(!st.isFile()||st.isSymbolicLink?.())throw new Error("Marker source is not a regular TXT file.");
       if(size>1024*1024)throw new Error("Marker TXT exceeds the 1 MB read limit.");
       if(Date.now()-mtime<2000)return {...source,error:"Marker TXT is still being written. Wait for the next scan."};
       const stamp=size+":"+mtime+":"+source.identity,key="txt:"+P.key(path);let cached=this.cache.get(key);
       if(!cached||cached.stamp!==stamp) {
-        const parsed=parseMarkers(await fs.readFile(path,{encoding:"utf-8"}));
+        const parsed=parseMarkers(await limited(path,"read marker TXT",()=>fs.readFile(path,{encoding:"utf-8"})));
         cached={stamp,markers:parsed.markers,signature:signature(parsed.markers),empty:parsed.errors[0]?.code==="empty",error:parsed.errors.map(e=>(e.line?"Line "+e.line+": ":"")+e.message).join(" ")};
         await this.validate(source);this.cache.set(key,cached);
       }
       return {...source,...cached};
     }catch(e){return {path:P.clean(path),error:e.message};}
   }
+  // Only the link root decides availability. A failing or hung file/subfolder becomes a
+  // problem of that path (`problems`); the rest of the link is scanned as usual. A problem
+  // with `unobserved` means its contents are unknown this time, so the planner must not
+  // treat previously managed items under it as disappeared.
   async scan(link,projectPath,onProgress,ignored=[]) {
-    const root=P.resolve(P.dirname(projectPath),link.folderPath), files=[], dirs=[], txts=[],started=Date.now();
-    const ancestors=new Set();let current=root,checked=0;
+    const root=P.resolve(P.dirname(projectPath),link.folderPath), files=[], dirs=[], txts=[], problems=[], started=Date.now();
+    const ancestors=new Map();let current=root,checked=0;
     const Ignore=require("../core/ignore");
-    if(Ignore.matches(root,ignored))return {root,files,dirs,txts,ignored:true,duration:0};
+    if(Ignore.matches(root,ignored))return {root,files,dirs,txts,problems,ignored:true,duration:0};
+    const problem=(path,rel,e,unobserved=true)=>problems.some(p=>P.key(p.path)===P.key(path)&&p.message===(e?.message||String(e)))||problems.push({kind:e?.code==="scan-timeout"?"scan-timeout":"scan-error",path:P.clean(path),rel,message:e?.message||String(e),unobserved});
+    let rootStat,rootEntries;
     try {
-      const rootStat=await fs.lstat(root); if(!rootStat.isDirectory()) throw new Error("Source is not a folder.");
-      async function walk(scanner,path,rel,stat,depth=0) {
-        current=path;
-        const id=identity(stat);
-        if(id&&ancestors.has(id))throw new Error("Folder scan stopped: the filesystem returned an ancestor folder again.");
-        if(depth>=256)throw new Error("Folder scan stopped: maximum safe nesting depth reached.");
-        if(id)ancestors.add(id);
-        onProgress?.({current:path,completed:files.length,total:null});
-        dirs.push({path,rel,identity:id});
-        const entries=await fs.readdir(path);
+      rootStat=await lstat(root); if(!rootStat.isDirectory()) throw new Error("Source is not a folder.");
+      rootEntries=await limited(root,"read folder",()=>fs.readdir(root));
+    } catch(e) { return {root,files:[],dirs:[],txts:[],problems:[],error:e.message+" Path: "+current,errorKind:e.code==="scan-timeout"?"scan-timeout":"scan-error",duration:Date.now()-started}; }
+    const same=(a,b)=>a.length>0&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+    async function walk(scanner,path,rel,stat,depth,entries) {
+      current=path;
+      let id=identity(stat), dir={path,rel,identity:id};
+      const names=entries.map(String).sort();
+      if(id&&ancestors.has(id)) {
+        const ancestor=ancestors.get(id);
+        // Same identity as an ancestor. A real loop lists the very same entries; different
+        // contents mean this volume reports unreliable identities (network/cloud drives):
+        // keep scanning and stop trusting those identities.
+        if(same(ancestor.names,names)) { problem(path,rel,new Error("Folder skipped: it leads back to a parent folder (folder loop).")); return; }
+        ancestor.dir.identity=null; id=null; dir.identity=null;
+      }
+      if(depth>=256) { problem(path,rel,new Error("Folder skipped: maximum safe nesting depth reached.")); return; }
+      if(id)ancestors.set(id,{names,dir});
+      onProgress?.({current:path,completed:files.length,total:null});
+      dirs.push(dir);
+      try {
         for(const name of entries) {
-          if(!name||name==="."||name===".."||/[\\/]/.test(name))throw new Error("Folder scan stopped: invalid directory entry.");
+          if(!name||name==="."||name===".."||/[\\/]/.test(name)) { problem(path,rel,new Error("Folder listing contains an invalid entry; its contents are not trusted this time.")); continue; }
           const child=P.join(path,name), childRel=P.join(rel,name);
           if(Ignore.matches(child,ignored))continue;
           current=child;
           onProgress?.({current:child,completed:files.length,total:null});
-          const st=await fs.lstat(child);
+          let st;
+          try { st=await lstat(child); } catch(e) { if(!missing(e)) problem(child,childRel,e); continue; }
           if(st.isSymbolicLink && st.isSymbolicLink()) continue;
-          if(st.isDirectory()) { if(link.subfolders) await walk(scanner,child,childRel,st,depth+1); }
+          if(st.isDirectory()) {
+            if(link.subfolders) {
+              let list;
+              try { list=await limited(child,"read folder",()=>fs.readdir(child)); } catch(e) { if(!missing(e)) problem(child,childRel,e); continue; }
+              await walk(scanner,child,childRel,st,depth+1,list);
+            }
+          }
           else if(st.isFile() && /\.txt$/i.test(name)) txts.push(await scanner.txt(child));
           else if(st.isFile() && MEDIA.test(name)) {
             const mtime=Number(st.mtimeMs || new Date(st.mtime).getTime()), size=Number(st.size), fileIdentity=identity(st), stamp=size+":"+mtime+":"+fileIdentity;
             let cached=scanner.cache.get(P.key(child));
             if(!cached || cached.stamp!==stamp) {
-              cached={stamp,fragmented:false,issue:null};
+              cached={stamp,fragmented:false,issue:null,issueKind:null};
               if(Date.now()-mtime<2000) cached.issue="Source is still being written. Wait for the next scan.";
-              else if(/\.mp4$/i.test(name)) { try { cached.fragmented=await fragmented(child,size); } catch(e) { cached.issue=e.message; } }
+              else if(/\.mp4$/i.test(name)) { try { cached.fragmented=await limited(child,"read MP4 header",()=>fragmented(child,size)); } catch(e) { cached.issue=e.message; if(e.code==="scan-timeout")cached.issueKind="scan-timeout"; } }
               // A transient/growing file must be retried even if its size is unchanged.
               if(!cached.issue && fileIdentity) scanner.cache.set(P.key(child),cached);
             }
-            files.push({path:child,rel:childRel,size,mtime,identity:fileIdentity,fragmented:cached.fragmented,issue:cached.issue});
+            files.push({path:child,rel:childRel,size,mtime,identity:fileIdentity,fragmented:cached.fragmented,issue:cached.issue,...(cached.issueKind?{issueKind:cached.issueKind}:{})});
           }
           if(++checked%25===0) await yieldUI();
         }
-        if(id)ancestors.delete(id);
-      }
-      await walk(this,root,"",rootStat);
-      return {root,files,dirs,txts,duration:Date.now()-started};
-    } catch(e) { return {root,files:[],dirs:[],txts:[],error:e.message+" Path: "+current,duration:Date.now()-started}; }
+      } finally { if(id&&ancestors.get(id)?.dir===dir)ancestors.delete(id); }
+    }
+    try {
+      await walk(this,root,"",rootStat,0,rootEntries);
+      return {root,files,dirs,txts,problems,duration:Date.now()-started};
+    } catch(e) {
+      // Disk answers are handled per path above. Anything else is unexpected: an aborted
+      // walk leaves unknown gaps, so never hand a partial snapshot to the planner.
+      return {root,files:[],dirs:[],txts:[],problems:[],error:e.message+" Path: "+current,errorKind:"scan-error",duration:Date.now()-started};
+    }
   }
 }
-module.exports={Scanner,identity,fragmented,boxHeader,MEDIA};
+module.exports={Scanner,identity,fragmented,boxHeader,MEDIA,LIMITS,limited,onScanTimeout,scanTimeouts,resetScanLimits};

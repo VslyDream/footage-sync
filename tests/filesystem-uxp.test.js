@@ -30,13 +30,17 @@ test("URL-parsing UXP regression scans hash files and folders without recursive 
   const result=await scanner(createIO(raw,true)).scan({folderPath:root,subfolders:true},"D:/P.prproj");
   assert.equal(result.error,undefined);assert.equal(result.dirs.length,2);assert.deepEqual(result.files.map(f=>f.path),[root+"/#5.wav",root+"/#folder/100%23.wav"]);assert.equal(reads.length,2);
 });
-test("ancestor identity alias stops a bad scan without returning a partial sync snapshot",async()=>{
+// SPEC §20.2: a folder loop is a problem of that subfolder; the link stays available
+// and the loop path is reported as unobserved so the planner does not treat it as gone.
+test("ancestor identity alias stops at the looping subfolder and reports it as a path problem",async()=>{
   let reads=0;const io={lstat:async()=>stat(true,1),readdir:async()=>{reads++;return ["#5.mp4"];}};
   const result=await scanner(io).scan({folderPath:"D:/Media",subfolders:true},"D:/P.prproj");
-  assert.match(result.error,/ancestor folder again/);assert.match(result.error,/#5.mp4/);assert.equal(reads,1);assert.deepEqual(result.files,[]);assert.deepEqual(result.dirs,[]);
+  assert.equal(result.error,undefined);assert.equal(reads,2);assert.deepEqual(result.files,[]);assert.equal(result.dirs.length,1);
+  assert.equal(result.problems.length,1);assert.equal(result.problems[0].kind,"scan-error");assert.equal(result.problems[0].path,"D:/Media/#5.mp4");assert.match(result.problems[0].message,/folder loop/);assert.equal(result.problems[0].unobserved,true);
 });
 test("unknown folder identities still have a bounded recursion depth",async()=>{
   let reads=0;const io={lstat:async()=>stat(true,0),readdir:async()=>{reads++;return ["loop"];}};
   const result=await scanner(io).scan({folderPath:"D:/Media",subfolders:true},"D:/P.prproj");
-  assert.match(result.error,/safe nesting depth/);assert.equal(reads,256);assert.deepEqual(result.dirs,[]);
+  assert.equal(result.error,undefined);assert.equal(reads,257);assert.equal(result.dirs.length,256);
+  assert.equal(result.problems.length,1);assert.match(result.problems[0].message,/safe nesting depth/);
 });

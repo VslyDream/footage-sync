@@ -17,7 +17,10 @@ function planSync({ links, scans, inventory, records = {} }) {
   const allIdentities=groupBy(allFiles.filter(f=>f.identity),f=>f.identity);
   const oldFiles=[...new Map(activeLinks.flatMap(l=>records[l.id]?.files||[]).filter(f=>f.itemId).map(f=>[f.itemId,f])).values()];
   const oldIdentities=groupBy(oldFiles.filter(f=>f.identity),f=>f.identity);
-  const missingFiles=oldFiles.filter(f=>!allPaths.has(P.key(f.path)) && clipById.has(f.itemId));
+  // Paths the scanner could not read this time (scan-timeout/scan-error) are unknown, not gone.
+  const unobserved=activeLinks.flatMap(l=>(scans[l.id].problems||[]).filter(p=>p.unobserved).map(p=>p.path));
+  const unseen=path=>unobserved.some(p=>P.within(path,p));
+  const missingFiles=oldFiles.filter(f=>!allPaths.has(P.key(f.path)) && !unseen(f.path) && clipById.has(f.itemId));
   const owners=new Map();
   function add(change) { changes.push({ id: String(changes.length), blocking: false, ...change }); }
   for (const link of links) {
@@ -31,7 +34,9 @@ function planSync({ links, scans, inventory, records = {} }) {
     const dirsByIdentity = groupBy(scan.dirs.filter(d => d.identity), d => d.identity);
     const oldDirIdentities = groupBy(old.dirs.filter(d => d.identity), d => d.identity);
     const nowDirs = new Set(scan.dirs.map(d => d.rel));
-    const missingDirs=old.dirs.filter(d=>!nowDirs.has(d.rel) && binById.has(d.binId));
+    const dirPath=d=>d.path||P.join(scan.root,d.rel);
+    const missingDirs=old.dirs.filter(d=>!nowDirs.has(d.rel) && !(scan.root&&unseen(dirPath(d))) && binById.has(d.binId));
+    for (const problem of scan.problems||[]) add({ kind: problem.kind, blocking: true, linkId: link.id, path: problem.path, message: problem.message });
     const targets = new Set();
     // Parent folders are planned before child folders. No transaction happens here.
     const dirs = scan.dirs.slice().sort((a,b)=>a.rel.split("/").length-b.rel.split("/").length);
@@ -43,7 +48,7 @@ function planSync({ links, scans, inventory, records = {} }) {
       let oldDir;
       if (dir.identity && (dirsByIdentity.get(dir.identity)||[]).length === 1 && (oldDirIdentities.get(dir.identity)||[]).length === 1) {
         oldDir = oldDirIdentities.get(dir.identity)[0];
-        if (oldDir.rel !== dir.rel && nowDirs.has(oldDir.rel)) oldDir = null;
+        if (oldDir.rel !== dir.rel && (nowDirs.has(oldDir.rel) || (scan.root && unseen(dirPath(oldDir))))) oldDir = null;
       }
       const previousBin = oldDir && binById.get(oldDir.binId);
       if (previousBin && previousBin.path !== target) {
@@ -72,9 +77,9 @@ function planSync({ links, scans, inventory, records = {} }) {
       let item = exact[0], rename = false;
       if (!item && file.identity && (allIdentities.get(file.identity)||[]).length === 1 && (oldIdentities.get(file.identity)||[]).length === 1) {
         const prev = oldIdentities.get(file.identity)[0];
-        if (!allPaths.has(P.key(prev.path)) && prev.size === file.size) { item = clipById.get(prev.itemId); rename = Boolean(item); }
+        if (!allPaths.has(P.key(prev.path)) && !unseen(prev.path) && prev.size === file.size) { item = clipById.get(prev.itemId); rename = Boolean(item); }
       }
-      if(file.issue && (!item || rename || item.parentPath!==target)) { add({kind:"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target}); continue; }
+      if(file.issue && (!item || rename || item.parentPath!==target)) { add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target}); continue; }
       if (item) {
         if (claimed.has(item.id)) { add({kind:"conflict",blocking:true,linkId:link.id,path:file.path,message:"Overlapping links target the same Project Item."}); continue; }
         claimed.add(item.id);
@@ -85,7 +90,7 @@ function planSync({ links, scans, inventory, records = {} }) {
       } else {
         const possible = missingFiles.filter(m=>!m.identity || !file.identity || m.identity===file.identity);
         if (possible.length) { add({kind:"conflict",blocking:true,linkId:link.id,path:file.path,message:"A managed source disappeared and this file cannot be identified reliably. Reconnect the existing item before importing."}); continue; }
-        if (file.issue) add({kind:"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target});
+        if (file.issue) add({kind:file.issueKind||"media-error",blocking:true,linkId:link.id,path:file.path,message:file.issue,file,target});
         else add({kind:file.fragmented ? "fragmented" : "new-file",blocking:Boolean(file.fragmented),linkId:link.id,path:file.path,target,file,message:file.fragmented ? "Fragmented MP4 requires a decision before import." : ""});
       }
       next[link.id].files.push({...file,itemId:item?.id||null,target});

@@ -193,7 +193,7 @@ class Controller {
       else plan.changes.push({...change,id:String(plan.changes.length)});
     }
     await this.assertContext(path,projectId);
-    for(const change of plan.changes)if(["conflict","unavailable","media-error"].includes(change.kind))this.warn(change.message||change.kind,change.path);
+    for(const change of plan.changes)if(["conflict","unavailable","media-error","scan-timeout","scan-error"].includes(change.kind))this.warn(change.message||change.kind,change.path);
     for(const warning of markers.warnings)this.warn(warning.message,warning.txtPath||warning.path);
     const timeline=await this.sequencePlan(plan,scans,path);
     plan.hasBlocking=plan.changes.some(c=>c.blocking);
