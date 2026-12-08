@@ -14,5 +14,14 @@
     "preferredDockedSize": { "width": 50, "height": 250 },
     "preferredFloatingSize": { "width": 50, "height": 250 }
   }],
-  "requiredPermissions": { "localFileSystem": "fullAccess" }
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess",
+    "network": {
+      "domains": [
+        "https://api.github.com"
+      ]
+    },
+    "launchProcess": { "schemes": ["https"], "extensions": [""] },
+    "clipboard": "readAndWrite"
+  }
 }
