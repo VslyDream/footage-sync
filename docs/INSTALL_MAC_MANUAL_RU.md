@@ -15,6 +15,8 @@
 5. Скопируйте туда папку `com.vsly.footage-sync_<версия>` целиком. Файл `manifest.json` должен лежать прямо в ней, без промежуточной папки `plugin`.
 6. Запустите Premiere и откройте панель: **Window → UXP Plugins → Footage Sync → Footage Sync**.
 
+При первом открытии папки или ссылки из плагина (**Open folder**, **Open release page**) Premiere спросит разрешение: согласитесь.
+
 Не держите одновременно две копии плагина, включая установленную через Creative Cloud. Другие плагины и файлы Premiere не меняйте.
 
 Если панель не появилась, проверьте версию Premiere и расположение `manifest.json`, затем перезапустите Premiere. Проверьте также настройку **Developer Mode** в разделе Plugins настроек Premiere: Adobe указывает её для плагинов, поставленных не через Creative Cloud.

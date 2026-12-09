@@ -15,6 +15,8 @@
 5. Скопируйте в `External` папку `com.vsly.footage-sync_<версия>` целиком. Файл `manifest.json` должен лежать прямо в ней.
 6. Запустите Premiere и откройте панель: **Window → UXP Plugins → Footage Sync → Footage Sync**.
 
+При первом открытии папки или ссылки из плагина (**Open folder**, **Open release page**) Premiere спросит разрешение: согласитесь.
+
 Связи и настройки хранятся рядом с проектом в `<проект>.prproj.footage-sync.json`, поэтому при обновлении плагина они сохраняются. Установка не требует Node, npm или FFmpeg.
 
 ## Файл CCX

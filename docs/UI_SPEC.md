@@ -37,6 +37,10 @@ Example names, paths, counts and timestamps are mock data. Counts follow the cou
 
 Every screen in §3 has a reference image. Still text-defined: the Add markers TXT picker/clip chooser (§8), the import project / sequence pickers and generic error details — keep their current content and restyle them in the redesign visual language.
 
+### Version 0.3.0 references
+
+[LOCKED — SPEC §20, user decisions 2026-12-09] Screens changed or added in 0.3.0 are described in the sections below; their images sit in the same folder `ui/redesign-2026-11/` and are the current target for those states (`changes-actions`, `changes-skipped`, `changes-bin-missing`, `links-bin-missing`, `links-tree`, `links-tree-problems`, `links-timeline-off`, `exclude-files`, `settings-0-3`, `settings-0-3-scroll`, `update-banner`, `update-dialog`, `main-panel-update`, `stats-what-is-sent`). They have no HTML twin. They were captured in a browser from the real interface code with mock data, not in Premiere. Older images of the same screens that still show the removed Links timeline switch (`links.png`, `links-row-menu.png`) or the older Settings (`settings.png`) remain valid for everything else on those screens.
+
 ### Previous references
 
 The 2026-10-02 golden PNGs (`main-panel.png`, `links.png`, `settings.png`, `status.png`), `links-targets*.png`, `settings-ignore.png`, `ignored-paths.png`, `ignore-path.png`, `workflow-refresh.html` and the FUT-002 runtime captures describe the pre-redesign UI. They remain in `docs/ui/` as history and as a picture of the current implementation until the redesign ships. Do not use them as target layout.
@@ -63,7 +67,7 @@ Image dimensions are export dimensions, not window-size requirements.
 - Main Panel is always a compact dockable panel. No screen replaces its content.
 - All content UI lives in **one Footage Sync window** (UI-02) with tabs `Changes · History · Links · Settings` and a window ⋯ menu. Switching tabs never opens another window.
 - Main Panel buttons open that window on their own tab: `Links` → Links; `Status` → Changes; `Sync` with Needs-you items → Changes. If the window is already open it switches to that tab.
-- Focused dialogs open over the window: Add link / Edit link (UI-04/05), Exclude subfolders (UI-06), New link preview (UI-07), Folder Unavailable (UI-09), Ignored files and folders / Ignore path (UI-10), the Add markers flow (§8), import project / sequence pickers, error details.
+- Focused dialogs open over the window: Add link / Edit link (UI-04/05), Exclude subfolders (UI-06), New link preview (UI-07), Folder Unavailable (UI-09), Ignored files and folders / Ignore path (UI-10), Update Footage Sync (UI-11), What is sent (UI-12), the Add markers flow (§8), import project / sequence pickers, error details.
 - Opening and closing a dialog or native picker preserves the window state: active tab, decisions, unchecked items, expanded groups and scroll.
 - `Sync` is a direct action. It is not a screen.
 
@@ -111,6 +115,8 @@ These images preserve the Watchtower references supplied during product discussi
 | UI-08 | Changes tab | Window tab | Main Panel `Status`, `Sync` with Needs-you items, running Sync; tab | [changes.png](ui/redesign-2026-11/changes.png), [changes-expanded.png](ui/redesign-2026-11/changes-expanded.png), [changes-syncing.png](ui/redesign-2026-11/changes-syncing.png), [changes-up-to-date.png](ui/redesign-2026-11/changes-up-to-date.png) |
 | UI-09 | Folder Unavailable | Dialog | Links `Reconnect…`; status strip | [folder-unavailable.png](ui/redesign-2026-11/folder-unavailable.png) |
 | UI-10 | Ignored files and folders / Ignore path | Dialog | Links toolbar ⋯; window ⋯; Changes row ⋯; conflict `Ignore…` | [ignored.png](ui/redesign-2026-11/ignored.png), [ignore-path.png](ui/redesign-2026-11/ignore-path.png) |
+| UI-11 | Update Footage Sync | Dialog | Update banner `Update…`; Settings › About; update mark | [update-dialog.png](ui/redesign-2026-11/update-dialog.png) |
+| UI-12 | What is sent | Dialog | Settings › Usage statistics `What is sent` | [stats-what-is-sent.png](ui/redesign-2026-11/stats-what-is-sent.png) |
 
 ---
 
@@ -145,6 +151,12 @@ flowchart LR
     Edit -->|Preview changes| Preview
     Edit -->|Exclude subfolders| Exclude
     Offline -->|Choose folder| Edit
+    Update["UI-11 Update Footage Sync"]
+    Sent["UI-12 What is sent"]
+    Settings -->|About: Update| Update
+    Changes -->|update banner| Update
+    Main -.->|update mark on Links| Links
+    Settings -->|What is sent| Sent
     Changes -->|row ⋯ Ignore / conflict Ignore| Ignore
     Changes -->|window ⋯ or row ⋯ Add markers| Markers
     Changes -->|window ⋯ Ignored| Ignore
@@ -187,6 +199,8 @@ flowchart LR
 | Source unavailable | Attention presentation and pending count when present; Sync disabled; details in the Changes status strip and Links. |
 | Syncing | Animated working indicator; click opens Changes with process details; no second Sync; no persistent text label. |
 
+**Update mark (SPEC §20.5):** while a newer version exists and the plugin is not updated, a small green dot sits on the `Links` button. It is independent of the Sync/Status badges and is not a count. Clicking `Links` still opens the Links tab. Reference: [main-panel-update.png](ui/redesign-2026-11/main-panel-update.png) (column with badges, row, column with the update mark only).
+
 **Tooltip on Status:** repeats the Changes summary, e.g. `34 changes waiting · 3 need you`, notable warnings (`1 TXT skipped`), and that Sync opens the Changes tab first when decisions are open.
 
 **Must not contain:** inline status summary, history, conflict list, Links table, Settings content or Sync mode selector.
@@ -210,6 +224,8 @@ flowchart LR
 - tabs `Changes`, `History`, `Links`, `Settings`. `Changes` carries a count; it is amber with a dot while Needs-you items exist (the reference shows `4` = Needs-you items);
 - window ⋯ button at the right.
 
+**Update banner (SPEC §20.5):** when a newer version exists, a slim green strip under the tabs shows once, `Version X is available` with `Update…` (opens UI-11) and a close `×`. After it is closed the banner does not return; a green dot stays on the `Settings` tab and on the Main Panel `Links` button until the plugin is updated. Reference: [update-banner.png](ui/redesign-2026-11/update-banner.png).
+
 **Window ⋯ menu:**
 
 - `Add markers from TXT…` — hint `Pick a TXT, then the clip it belongs to` (§8);
@@ -225,7 +241,7 @@ flowchart LR
 
 **Behavior:** SPEC §8.
 
-**Target strip:** `Into <project> · new videos [switch] → <sequence>` and `Change…`. The switch is the saved sequence checkbox from SPEC §19 (off keeps the target and existing edit). A missing/unavailable target is shown in red with `Choose…`; paths and the reason are in tooltip/details. [LOCKED — retained from 2026-10-28] Import project is chosen explicitly from open saved projects (`…_Footage` first as a hint); the sequence chooser lists project → sequence, preferring `…_Selects → Footage`; the choice does not follow the active tab and is restored on open; pending appends finish or are explicitly skipped before the sequence target changes.
+**Target strip:** `Into <project> · new videos → <sequence>` and `Change…`. [LOCKED — SPEC §20.4, supersedes the switch on this strip] There is no switch here any more: whether new videos go to a timeline is the Settings checkbox `Timeline › Add new videos to a timeline` (UI-02B); the saved target and existing edit are kept when it is off. When it is off the strip shows only `Into <project>` and `Change…` (import project only; no sequence path, no sequence `Change…`), see [links-timeline-off.png](ui/redesign-2026-11/links-timeline-off.png). A missing/unavailable target is shown in red with `Choose…`; paths and the reason are in tooltip/details. [LOCKED — retained from 2026-10-28] Import project is chosen explicitly from open saved projects (`…_Footage` first as a hint); the sequence chooser lists project → sequence, preferring `…_Selects → Footage`; the choice does not follow the active tab and is restored on open; pending appends finish or are explicitly skipped before the sequence target changes.
 
 **Toolbar:** search by bin or folder; ⋯ button with `Ignored files and folders (N)…`; primary `+ Add link`.
 
@@ -233,10 +249,23 @@ flowchart LR
 
 | Column | Content |
 |---|---|
-| `BIN ↔ FOLDER` | Bin path (bold), system folder below in muted text; relative paths shown relative; `Project root` for root links. |
-| `OPTIONS` | Tags: `Subfolders`, `Relative`, `N folders excluded`. Tags are read-only; flags change through `Edit link…`. |
-| `STATE` | Dot + `Active · N pending` / `Active · up to date`; `Paused` + `Resume`; `Unavailable` + `Reconnect…` (row tinted). |
+| `BIN ↔ FOLDER` | Disclosure arrow, bin path (bold), system folder below in muted text; relative paths shown relative; `Project root` for root links. |
+| `OPTIONS` | Tags: `Subfolders`, `Relative`, `N folders excluded` (the count includes excluded files). Tags are read-only; flags change through `Edit link…`. |
+| `STATE` | Dot + `Active · N pending` / `Active · up to date`; `Paused` + `Resume`; `Unavailable` + `Reconnect…` (row tinted); `Bin missing` + `Choose bin…` / `Create bin again` (red dot, row tinted). |
 | ⋯ | Row menu. |
+
+Rows are sorted alphabetically (natural order, case-insensitive; SPEC §20.3).
+
+**Bin missing (SPEC §20.2):** the linked bin no longer exists in the project. The row shows `Bin missing` instead of `Active`; `Choose bin…` opens the bin tree dropdown of UI-04, `Create bin again` recreates the bin at the same path. The same row sits in `Needs you` on Changes (UI-08) with the same two actions. `Unavailable` is shown only when the link's folder itself cannot be reached and clears by itself when the folder returns. References: [links-bin-missing.png](ui/redesign-2026-11/links-bin-missing.png), [changes-bin-missing.png](ui/redesign-2026-11/changes-bin-missing.png).
+
+**Expanded link (SPEC §20.3):** the arrow opens the link into a tree of subfolders and files under the row.
+
+- Summary line: `N files · N pending · N skipped · N ignored`, an amber `N problem(s)` tag, the `All` / `Problems only` toggle (default `All`; `Problems only` hides everything that has no problem) and `Open folder` for the link folder.
+- Folders: arrow, name, state tags (`N problem(s)` in amber), file count, ⋯. Folders with problems are highlighted with an amber edge and bold name; folders without problems are muted. Folders come before files, both alphabetical.
+- Files: name and state tag — `pending`, `skipped`, `ignored` or the problem kind (`Fragmented MP4`, …). A skipped file is muted with `Ask again`; a problem file shows its actions inline: `Open folder`, `Ignore…` and the problem's own action (`Import original` / `Skip`, `Got it`, …; same set as in Changes). The node ⋯ menu holds `Open folder` and `Ignore…`.
+- Before the first scan the expanded row says `Not checked yet. Folders and files appear after the next check.`
+
+References: [links-tree.png](ui/redesign-2026-11/links-tree.png) (All), [links-tree-problems.png](ui/redesign-2026-11/links-tree-problems.png) (Problems only).
 
 **Row ⋯ menu:** `Edit link…` → UI-05; `Exclude subfolders…` (hint `Choose folders this link skips`) → UI-06; `Pause` / `Resume`; separator; `Remove link…` (destructive, confirms and states that nothing in Premiere is deleted).
 
@@ -246,7 +275,7 @@ flowchart LR
 
 **Defaults for a new link:** `Path relative to the project` Off; `Include subfolders` On.
 
-**Reference:** [links.png](ui/redesign-2026-11/links.png) (Active, Paused, Unavailable rows), [links-row-menu.png](ui/redesign-2026-11/links-row-menu.png).
+**Reference:** [links.png](ui/redesign-2026-11/links.png) (Active, Paused, Unavailable rows; its target strip still shows the removed `new videos` switch — see above), [links-row-menu.png](ui/redesign-2026-11/links-row-menu.png), and the 0.3.0 images named in this section.
 
 ### UI-02B — Settings tab
 
@@ -254,14 +283,19 @@ flowchart LR
 
 **Rows** (label column on the left, options with one-line descriptions on the right; exact copy in [settings.html](ui/redesign-2026-11/settings.html)):
 
-1. `Apply changes`: `When I press Sync` (`Recommended`, default) / `Automatically`. [LOCKED — user decision 2026-11-06] `Automatically` applies batches in the background; a batch with any Needs-you item waits as a whole (SPEC §6). Copy: `Changes apply in the background. If anything needs a decision, the whole batch waits for you in Changes.`
-2. `Fragmented MP4`: `Ask in Review` (default) / `Import original as is` / `Repair before import` — disabled with `Needs the media helper — not in this version` until the helper ships (SPEC §12).
+1. `Apply changes`: `When I press Sync` (`Recommended`, default) / `Automatically`. [LOCKED — user decision 2026-11-06] `Automatically` applies batches in the background (SPEC §6). Current copy: `Changes apply in the background. A file that needs a decision waits in Changes while the rest applies; conflicts, changed marker TXT and target problems hold the batch.`
+2. `Fragmented MP4`: `Ask in Review` (default; `Import the original or skip it, file by file.`) / `Import original as is` / `Repair before import` — disabled with `Needs the media helper — not in this version` until the helper ships (SPEC §12).
 3. `Clip markers`: `Find a marker TXT next to each video`, On by default; helper `TXT name inside the video name, same folder. Applied during Sync.`
-4. `Notifications`: `Notify after a successful automatic sync`, Off by default; helper `Warnings and errors are always shown.`
+4. `Timeline` (SPEC §20.4): `Add new videos to a timeline`, On by default; helper `At the end of the timeline chosen in Links, with the folder date as a title.` When Off, everything about the timeline disappears from the interface: the sequence path and `Change…` for the sequence on Links (only `Into <project>` remains), the Changes group `Add new videos to timeline`, the `+ timeline` tags, the row menu item `Import without adding to timeline`, sequence problems in `Needs you`. The import project choice stays. The saved sequence is not forgotten and the existing edit is not changed; videos imported while it was Off are not added later.
+5. `Notifications`: `Notify after a successful automatic sync`, Off by default; helper `Warnings and errors are always shown.`
+6. `Usage statistics` (SPEC §20.7): checkbox `Send anonymous usage statistics` (On by default), link `What is sent` → UI-12, and under it a two-column summary of the local counters (`Syncs (manual)`, `Syncs (automatic)`, `Video files imported`, `Audio files imported`, `Other files imported`, `Clips added to timeline`, `Markers added from TXT`, `Fragmented MP4 found`, `Fragmented MP4 imported as is`, `Fragmented MP4 skipped`, `Scan timeouts`, `Average scan time`, `Average sync time`, `Errors`, `Warnings` with kinds in brackets). The summary is shown whether or not sending is on. No first-run notice; the README describes the statistics.
+7. `About` (SPEC §20.5–20.6): `Version <installed>`, a status dot, then either `Version X is available · Update…` (opens UI-11) or the check result, `Check for updates`, and at the right a small `Report a bug` link that opens the repository's new-issue form in the browser.
+
+A green dot on the `Settings` tab means an update is available. The page is taller than a small window and scrolls inside; the footer stays.
 
 **Footer:** `Saved automatically`, `Close`. Changes save immediately. The ignore list is not in Settings (UI-10).
 
-**Reference:** [settings.png](ui/redesign-2026-11/settings.png).
+**Reference:** [settings-0-3.png](ui/redesign-2026-11/settings-0-3.png) (full page; Timeline, Usage statistics and About are new), [settings-0-3-scroll.png](ui/redesign-2026-11/settings-0-3-scroll.png) (small window, scrolled to the top), older [settings.png](ui/redesign-2026-11/settings.png) (without those rows).
 
 ---
 
@@ -327,13 +361,14 @@ UI-04 composition titled `Edit link`, populated with the link:
 **Layout:**
 
 - title `<bin> ↔ <folder>`; lead `Unchecked folders are skipped by Sync. Items already in Premiere stay as they are.`;
-- `Filter folders` field;
-- tree with columns `FOLDER` / `MEDIA` / `SIZE`; disclosure arrows; checkbox = sync. Excluded folders are muted with an `excluded` tag; unusually heavy sizes are highlighted;
-- footer summary `N folders excluded · F files · S not synced`, `Cancel`, `Save`.
+- [LOCKED — SPEC §20.3] the lead reads `Unchecked folders and files are skipped by Sync. Items already in Premiere stay as they are.`;
+- `Filter folders and files` field;
+- tree with columns `FOLDER / FILE` / `MEDIA` / `SIZE`; disclosure arrows; checkbox = sync. Files appear under their folder with their own checkbox and size. Folders come before files, both alphabetical. Excluded folders and files are muted with an `excluded` tag; unusually heavy sizes are highlighted;
+- footer summary `N folders, M files excluded · F files · S not synced` (parts that are zero are omitted, e.g. `1 file excluded · 1 file · 2.2 GB not synced`), `Cancel`, `Save`.
 
-Saving creates or removes `Folder and subfolders` ignore rules for this link (UI-10 shows them). Counts and sizes may load after the tree appears ([SPIKE] SPEC §8).
+Saving creates or removes ignore rules for this link: `Folder and subfolders` for a folder, `File` for a single file (UI-10 shows them). The link row's `N folders excluded` tag counts files too. Counts and sizes may load after the tree appears ([SPIKE] SPEC §8).
 
-**Reference:** [exclude-subfolders.png](ui/redesign-2026-11/exclude-subfolders.png).
+**Reference:** [exclude-files.png](ui/redesign-2026-11/exclude-files.png) (current: files with checkboxes, one excluded file), older [exclude-subfolders.png](ui/redesign-2026-11/exclude-subfolders.png) (folders only, old filter and summary copy).
 
 ---
 
@@ -347,7 +382,7 @@ Saving creates or removes `Folder and subfolders` ignore rules for this link (UI
 - `Ready to apply` defaults to `Folder`. Show the disk hierarchy with indentation and a disclosure arrow on each expandable folder. Opening a folder reveals its direct children. Closing it keeps all selections. A folder checkbox selects the eligible changes in its subtree. Preserve file summaries, rename/move information, `new bin`, TXT warning tags and muted `excluded` rows;
 - show the reuse total above the changes. Place the details in a separate, initially collapsed disclosure below the actions, also available when grouped by `Type`. A branch containing only reused items takes no space in the main tree;
 - folder ⋯ menu: `Exclude this folder` (hint `Not synced; nothing in Premiere is touched`), `Show all N files`, `Ignore a file…`;
-- the `Add new videos to timeline` row works as in UI-08;
+- the `Add new videos to timeline` row works as in UI-08 (hidden when the Settings timeline option is Off);
 - footer: `N files wait for your decision`, `Cancel`, primary `Link and apply N changes`.
 
 The expected duplicates-created count is zero; existing matching bins/items are reused.
@@ -364,27 +399,32 @@ The updated folder layout is shown with two expanded branches and reuse details 
 
 1. UI-02 header and status strip.
 2. **`NEEDS YOU · N`** — amber dot and count; right-side hint `nothing here is applied until you choose`. Rows: amber dot, file name or group title (`2 fragmented MP4`), one muted detail line (amber when it is a warning), then the in-row action:
-   - fragmented MP4: segmented `Import originals` / `Skip this time` (`Import original` per file), `Per file` expander on grouped rows;
+   - fragmented MP4: segmented `Import originals` / `Skip` (`Import original` / `Skip` per file), `Per file` expander on grouped rows;
+   - damaged or unfinished MP4 (`The MP4 header could not be read. The file may be damaged or still copying from the card.`): `Skip`;
    - marker TXT changed: `Replace` / `Add to existing` / `Skip TXT`; the detail line warns that Replace also removes manual markers;
-   - conflict (e.g. `Used by 2 project items. Remove the duplicate in Premiere, then check again.`): `Ignore…`;
-   - interrupted/undone sequence append: `Append again` / `Keep current sequence`;
-   - broken import target: action to choose the project/sequence.
+   - conflict (e.g. `Used by 2 project items. Remove the duplicate in Premiere, then check again.`): `Open folder`, `Ignore…`;
+   - interrupted/undone sequence append: `Append again` / `Keep current sequence` (not shown when the Settings timeline option is Off);
+   - broken import target: action to choose the project/sequence (sequence part not shown when the timeline option is Off);
+   - bin missing (SPEC §20.2): `Bin missing · <bin path>`, `The linked bin is no longer in the project. Choose a bin or create it again.`, `Open folder`, `Choose bin…`, `Create bin again` — same actions as the Links row.
 
-   A decided row shows its chosen option highlighted; its dot clears.
-3. **`READY TO APPLY · N`** — `Group by` `Type | Folder`, `Select none`. Group rows: checkbox, disclosure, title, count, right-aligned summary and tags. Default groups: `New files`, `New bins`, `Renamed and moved`, `Add new videos to timeline` (`not counted separately · uncheck to import without timeline · V1 + date title on V2`), `Clip markers`.
-4. Footnote for self-resolving waits, e.g. `A003_C010_1103XK.mp4 is still copying — it will be picked up on the next check.`
-5. Footer: hint `N items wait for you`, `Close`, primary `Apply N changes`.
+   [LOCKED — SPEC §20.1] Every problem row has `Open folder` (shows the file or folder in the system file manager; if it cannot be opened the row says why, e.g. `Couldn't open the folder · The user declined to open the folder.`) and `Ignore…` (UI-10 Ignore path). A decided row shows its chosen option highlighted; its dot clears. `Skip` is stored for that file and its current version: the row leaves `Needs you` and the counts, the file is not imported or added to the timeline, and the question returns only if the file changes or the user presses `Ask again`. The fragmented-MP4 `Skip` no longer says `this time`.
+3. **`READY TO APPLY · N`** — `Group by` `Type | Folder`, `Select none`. Group rows: checkbox, disclosure, title, count, right-aligned summary and tags. Default groups: `New files`, `New bins`, `Renamed and moved`, `Add new videos to timeline` (`not counted separately · uncheck to import without timeline · V1 + date title on V2`; only while the Settings timeline option is On), `Clip markers`.
+4. Footnote for self-resolving waits, e.g. `A003_C010_1103XK.mp4 is still copying — it will be picked up on the next check.` Quiet notices that need no decision are one-line footnotes with `Open folder`, `Ignore…` and `Got it` (closes the notice for that file version), e.g. `No date in the folder name. Using folder name: Selects` or `Line 4: Invalid color index. TXT skipped, the video imports`.
+5. **`SKIPPED · N`** — collapsed by default (arrow, count), right-side hint `not asked again until the file changes` and `Ask again for all`. Opened, it lists one row per skipped file: grey dot, name, reason and when (`Fragmented MP4 · skipped today 02:59 · <folder>`, `Damaged or unfinished video`, `No date in the folder name · dismissed Dec 1 13:00`), `Open folder`, `Ask again`. Skipped files are not counted in badges or tab counts. Hidden when the list is empty.
+6. Footer: hint `N items wait for you`, `Close`, primary `Apply N changes`.
 
 **Expanded group:** folder sub-headers with their own checkbox and count; file rows with checkbox, name, tags (`+ timeline`; amber `TXT skipped · line 4`; muted `stays pending` when unchecked) and ⋯. Group count reads `19 of 20` when partly unchecked. When Needs-you rows are scrolled away while open, a pinned amber strip shows `N items in Needs you above are still open` with `Show`.
 
-**File row ⋯ menu:** `Ignore this file…` (hint `Hidden from Sync until restored in Links › ⋯ › Ignored`), `Ignore folder <folder>…`, separator, `Import without adding to timeline`, `Add markers from TXT…` (hint `The clip is already chosen — pick only the TXT`), `Copy full path`.
+**File row ⋯ menu:** `Ignore this file…` (hint `Hidden from Sync until restored in Links › ⋯ › Ignored`), `Ignore folder <folder>…`, separator, `Import without adding to timeline`, `Add markers from TXT…` (hint `The clip is already chosen — pick only the TXT`), `Copy full path` (enabled in 0.3.0; uses the clipboard permission, SPEC §20.8). `Import without adding to timeline` is absent when the Settings timeline option is Off.
+
+**Order (SPEC §20.3):** folders and files in groups and sub-groups, and rows in `Needs you` and `Skipped`, are alphabetical (natural order, case-insensitive; folders before files).
 
 **Carried-over rules [LOCKED — §19 extension 2026-10-28 and 2026-11-04, remapped 2026-11-06]:**
 
 - New footage appends add V1 + native Type Tool date/folder title on V2, with automatic Fill Frame (native-equivalent Motion scaling); Type Tool clip names use the footage folder name. No extra control.
 - Unchecking `Add new videos to timeline` (former `Import files only`) applies the selected media/bin/marker changes and skips this batch's appends without resetting the saved target or checkbox; a skipped append does not replay when the target returns. Per file: `Import without adding to timeline`.
 - Ordinary media imports stay selectable when only the sequence destination/title has a problem. Folder-name fallback for the title is an informational tag, not a Needs-you item. A changed target timeline invalidates sequence confirmation; files-only confirmation still checks its media sources/project.
-- Fragmented MP4: `Skip this time` shows explicit deferral feedback and removes the dependent append for this sync; `Import original` shows the chosen decision and enables the append. Unchecking a file's import also unchecks its append. Existing sources and completed checkpoints do not require the media dependency.
+- Fragmented MP4: `Skip` (0.3.0: remembered per file version, see UI-08 Needs you; formerly `Skip this time`) removes the dependent append and the file from `Needs you`; `Import original` shows the chosen decision and enables the append. Unchecking a file's import also unchecks its append. Existing sources and completed checkpoints do not require the media dependency.
 - Marker TXT: safe marker imports sit in `Clip markers`; changed/repeated/interrupted imports are Needs-you rows. An interrupted import allows resuming its original mode or skipping unchanged staged markers. TXT parse/access errors are tags on the file row and never block media import.
 - A lost import-project wrapper is reacquired by saved path on regular polling; the broken-target row clears after recovery.
 
@@ -406,7 +446,9 @@ Below the card, Needs-you items that are not part of this run stay collapsed int
 
 **Up to date:** status strip (`last sync … · N links active`, `Check now`) and a centered quiet state — green check, `Up to date`, `Nothing on disk is waiting. New files show up here as soon as they are found.` No blocks, no `Apply`; footer `Close` only.
 
-**References:** [changes.png](ui/redesign-2026-11/changes.png) (two blocks, collapsed groups), [changes-window-menu.png](ui/redesign-2026-11/changes-window-menu.png) (window ⋯ menu), [changes-expanded.png](ui/redesign-2026-11/changes-expanded.png) (expanded group, unchecked file, row ⋯ menu, pinned Needs-you strip), [changes-syncing.png](ui/redesign-2026-11/changes-syncing.png) (current process), [changes-up-to-date.png](ui/redesign-2026-11/changes-up-to-date.png).
+**0.3.0 references:** [changes-actions.png](ui/redesign-2026-11/changes-actions.png) (Needs you rows with `Open folder` / `Ignore…` / `Skip`, notices with `Got it`, collapsed `Skipped`; its `Import originals` / `Skip` wording supersedes `Skip this time` in older images), [changes-skipped.png](ui/redesign-2026-11/changes-skipped.png) (`Skipped` opened), [changes-bin-missing.png](ui/redesign-2026-11/changes-bin-missing.png) (Bin missing row).
+
+**References:** [changes.png](ui/redesign-2026-11/changes.png) (two blocks, collapsed groups; shows `Skip this time`), [changes-window-menu.png](ui/redesign-2026-11/changes-window-menu.png) (window ⋯ menu), [changes-expanded.png](ui/redesign-2026-11/changes-expanded.png) (expanded group, unchecked file, row ⋯ menu, pinned Needs-you strip), [changes-syncing.png](ui/redesign-2026-11/changes-syncing.png) (current process), [changes-up-to-date.png](ui/redesign-2026-11/changes-up-to-date.png).
 
 ---
 
@@ -441,6 +483,35 @@ Other available links may continue syncing.
 
 ---
 
+## UI-11 — Update Footage Sync
+
+**Behavior:** SPEC §20.5. The plugin never downloads or replaces its own files.
+
+**Entry:** `Update…` in the update banner (UI-02) and in Settings › About.
+
+**Content:** title `Version X is available · you have Y`; two blocks.
+
+1. `UPDATE WITH AN AI AGENT` (tag `recommended`): `Give this task to an AI agent that works on this computer, for example Claude Code or Codex.`, a read-only text box with the ready task (repository link, a request to update the Footage Sync plugin to the latest version by following `docs/INSTALL_AGENT.md`, the installed version and, when it can be determined, the installed plugin folder, a reminder that Premiere Pro must be closed), and `Copy`. After pressing, the button reads `Copied`.
+2. `UPDATE MANUALLY`: `Download the release and follow its install steps. Close Premiere Pro before installing.`, `Open release page`. If the browser cannot be opened, the dialog says so and shows the release address in a selectable box to copy.
+
+Footer: hint `Footage Sync never downloads or replaces its own files.`, `Close`.
+
+**Reference:** [update-dialog.png](ui/redesign-2026-11/update-dialog.png) (the fallback address is shown there because the browser was not available in the capture).
+
+---
+
+## UI-12 — What is sent
+
+**Behavior:** SPEC §20.7; payload contract in [`STATS_PAYLOAD.md`](STATS_PAYLOAD.md).
+
+**Entry:** Settings › Usage statistics › `What is sent`.
+
+**Content:** lead `Once a day: only numbers, versions and a random install ID. No file names, paths or project names.`; a scrollable read-only box with the exact JSON of the next send; footer `Close`.
+
+**Reference:** [stats-what-is-sent.png](ui/redesign-2026-11/stats-what-is-sent.png).
+
+---
+
 ## 6. Acceptance rules
 
 | ID | Given | When | Then |
@@ -460,6 +531,10 @@ Other available links may continue syncing.
 | UI-ACC-13 | Some Needs-you items are undecided | User presses `Apply N changes` | Checked Ready changes and decided items apply; undecided items and their dependent appends stay pending and are still counted. |
 | UI-ACC-14 | A batch contains N new videos with timeline appends | Counts are shown | Badge, tab, group and `Apply` counts do not add the appends on top of the videos. |
 | UI-ACC-15 | Items need a decision | Main Panel is visible | Status shows the blue count plus the amber Needs-you badge; Sync shows the amber dot. |
+| UI-ACC-16 | A file was skipped (`Skip`) | Window is reopened or Premiere restarted | The file stays in `Skipped`, not in `Needs you` or the counts; it returns to `Needs you` after it changes or `Ask again`. |
+| UI-ACC-17 | Settings › Timeline is Off | User opens Links and Changes | No sequence path, sequence `Change…`, `Add new videos to timeline` group, `+ timeline` tag, `Import without adding to timeline` item or sequence problem is shown. |
+| UI-ACC-18 | A newer version exists | Plugin starts | The banner shows once; afterwards only the dot on `Links` and on the `Settings` tab remains until the plugin is updated. |
+| UI-ACC-19 | Usage statistics are On | User presses `What is sent` | The exact JSON of the next send is shown; turning the checkbox Off stops sending. |
 
 ---
 
@@ -489,6 +564,28 @@ Other available links may continue syncing.
 | UI-09 | [folder-unavailable.png](ui/redesign-2026-11/folder-unavailable.png) | Folder Unavailable |
 | UI-10 | [ignored.png](ui/redesign-2026-11/ignored.png) | Ignored files and folders list |
 | UI-10 | [ignore-path.png](ui/redesign-2026-11/ignore-path.png) | Ignore file or folder scope |
+
+### Version 0.3.0 additions (browser captures with mock data, no HTML twins)
+
+[LOCKED — SPEC §20] Captured from the real interface code in a browser, not in Premiere.
+
+| Screen | File | Coverage |
+|---|---|---|
+| UI-08 | [changes-actions.png](ui/redesign-2026-11/changes-actions.png) | Needs you with `Open folder` / `Ignore…` / `Skip`, `Got it` notices, collapsed `Skipped` |
+| UI-08 | [changes-skipped.png](ui/redesign-2026-11/changes-skipped.png) | `Skipped` opened, `Ask again` |
+| UI-08 | [changes-bin-missing.png](ui/redesign-2026-11/changes-bin-missing.png) | Bin missing in Needs you |
+| UI-02A | [links-bin-missing.png](ui/redesign-2026-11/links-bin-missing.png) | `Bin missing` row with `Choose bin…` / `Create bin again` |
+| UI-02A | [links-tree.png](ui/redesign-2026-11/links-tree.png) | Expanded link: folders, files, states, `All` |
+| UI-02A | [links-tree-problems.png](ui/redesign-2026-11/links-tree-problems.png) | Expanded link, `Problems only` |
+| UI-02A | [links-timeline-off.png](ui/redesign-2026-11/links-timeline-off.png) | Target strip with the timeline option Off |
+| UI-06 | [exclude-files.png](ui/redesign-2026-11/exclude-files.png) | Files in the tree, `Filter folders and files`, new summary |
+| UI-02B | [settings-0-3.png](ui/redesign-2026-11/settings-0-3.png), [settings-0-3-scroll.png](ui/redesign-2026-11/settings-0-3-scroll.png) | Timeline, Usage statistics, About; small scrolled window |
+| UI-02 | [update-banner.png](ui/redesign-2026-11/update-banner.png) | Update banner, dot on the Settings tab |
+| UI-01 | [main-panel-update.png](ui/redesign-2026-11/main-panel-update.png) | Update mark on `Links` |
+| UI-11 | [update-dialog.png](ui/redesign-2026-11/update-dialog.png) | Update Footage Sync |
+| UI-12 | [stats-what-is-sent.png](ui/redesign-2026-11/stats-what-is-sent.png) | What is sent |
+
+`links.png`, `links-row-menu.png` (removed `new videos` switch), `settings.png`, `exclude-subfolders.png` and `changes.png` (`Skip this time`) are partly superseded by the images above; the rest of their content stands.
 
 When a product-visible layout changes, update its contract and retire the incompatible image; supply the replacement reference with the change.
 
