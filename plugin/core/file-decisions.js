@@ -59,18 +59,26 @@ function observe(batch) {
   for(const w of [...(batch.warnings||[]),...(batch.sequenceWarnings||[])]){add(ref(w));add(w.failure);}
   return seen;
 }
-// Removes entries whose problem was not seen again in a full scan of their scope:
-// the file is gone, it changed (new version asks again) or the problem resolved.
-// Paths outside a fully read link (paused, unavailable, unread subfolders) are kept.
+// Removes an entry only when the plugin knows its file is gone or changed: the problem was
+// seen again with another version, or its path lies in a fully read and planned scope
+// (scope.roots minus scope.unobserved and scope.hidden) and the same file version is not
+// on disk (scope.files: path key -> fileVersion). An unchanged file keeps its decision even
+// when its problem is not planned this time (e.g. its link's bin is missing).
+// Paths outside such a scope (paused, unavailable, bin missing, unread or ignored) are kept.
 function prune(store={},observed,scope) {
-  const inScope=path=>scope.roots.some(root=>P.within(path,root))&&!scope.unobserved.some(p=>P.within(path,p));
+  const inScope=path=>scope.roots.some(root=>P.within(path,root))&&!scope.unobserved.some(p=>P.within(path,p))&&!scope.hidden?.(path);
   let next=store;
+  const set=(k,value)=>{if(next===store)next={...store};if(value)next[k]=value;else delete next[k];};
   for(const [k,value] of Object.entries(store)){
     if(observed.has(k)&&observed.get(k)===value.version)continue;
-    // A file outside every link (e.g. from a cancelled new-link preview) is never scanned
-    // again. Marker entries may belong to clips outside links and are kept.
-    const orphan=scope.known&&!value.kind.startsWith("marker-")&&!scope.known.some(root=>P.within(value.path,root));
-    if(observed.has(k)||inScope(value.path)||orphan){if(next===store)next={...store};delete next[k];}
+    const owned=Boolean(scope.known)&&scope.known.some(root=>P.within(value.path,root));
+    // An entry of a removed link is never scanned again. An entry that never belonged to a
+    // saved link (a cancelled new-link preview) is kept. Marker entries may belong to clips
+    // outside links and are kept.
+    const orphan=Boolean(scope.known)&&value.linked&&!owned&&!value.kind.startsWith("marker-");
+    const unchanged=!observed.has(k)&&scope.files?.get(P.key(value.path))===value.version;
+    if(observed.has(k)||orphan||inScope(value.path)&&!unchanged)set(k,null);
+    else if(owned&&!value.linked)set(k,{...value,linked:true});
   }
   return next;
 }

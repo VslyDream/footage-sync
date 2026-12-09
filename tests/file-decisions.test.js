@@ -18,14 +18,14 @@ function setup({markers,settings={},links}={}) {
   const base={version:1,links:links||[{id:"a",binId:"b",binPath:"Video",folderPath:"D:/Media",subfolders:true}],settings:{mode:"ASK",mp4:"ASK",...settings},records:{},history:[]};
   const inv={bins:[{id:"b",path:"Video"}],clips:[],handles:new Map()};
   const state={files:[wav()],problems:[],txts:[]};
-  const host={resolveProject:async binding=>binding?.path===project.path?project:null,inventory:async()=>inv,
+  const host={resolveProject:async binding=>binding?.path===project.path?project:null,inventory:async()=>{if(state.fail)throw new Error(state.fail);return inv;},
     applyChange:async(p,c)=>{log.push(c);if(c.kind==="new-file"||c.kind==="fragmented")inv.clips.push({id:"c"+log.length,mediaPath:c.path,parentPath:c.target});}};
   const store={loadWorkspace:async()=>({version:1,importProject:{path:project.path,name:project.name}}),saveWorkspace:async()=>{},
     defaults:()=>JSON.parse(JSON.stringify(base)),load:async()=>JSON.parse(disk.saved||JSON.stringify(base)),save:async(_,value)=>{disk.saved=JSON.stringify(value);},diagnostic:async()=>{}};
   const sequence={receipts:[],async readReceipts(){return {imports:this.receipts};},async snapshot(){return {ledger:{imports:this.receipts},fingerprint:JSON.stringify(this.receipts)};},
     async apply(entry,item,save){await save();log.push({kind:"append",path:entry.path});this.receipts.push({key:entry.key});},async keep(entry){this.receipts.push({key:entry.key});}};
   class Scanner {
-    async scan(){return {root:"D:/Media",dirs:[{rel:"",identity:"dir"}],files:state.files,txts:state.txts,problems:state.problems};}
+    async scan(){return {root:"D:/Media",dirs:[{rel:"",identity:"dir"}],files:state.files,txts:state.txts,problems:state.problems,...(state.error?{error:state.error}:{})};}
     async validate(f){if(f.path.endsWith(".txt"))return;if(!state.files.some(x=>x.path===f.path&&x.size===f.size&&x.mtime===f.mtime))throw new Error("Source changed after analysis.");}
     async txt(p){return state.txt?.(p)||{path:p,error:"missing"};}
   }
@@ -223,9 +223,59 @@ test("entries for removed files are pruned; paused or unreadable scopes keep the
   x.state.problems=[];x.c.data.links[0].paused=true;await x.c.scan();assert.equal(x.c.skippedFiles().length,1);
   x.c.data.links[0].paused=false;await x.c.scan();
   assert.deepEqual(x.c.skippedFiles(),[]);assert.deepEqual(JSON.parse(x.disk.saved).fileDecisions,{});
-  // A decision made in a new-link preview that was cancelled is dropped by the next scan.
+  // A decision made in a new-link preview that was cancelled is kept: no saved link ever read it.
   await x.c.rememberDecisions(null,[{kind:"fragmented",path:"E:/Elsewhere/p.mp4",file:{size:1,mtime:1}}],"defer");
-  assert.equal(x.c.skippedFiles().length,1);await x.c.scan();assert.deepEqual(x.c.skippedFiles(),[]);
+  assert.equal(x.c.skippedFiles().length,1);await x.c.scan();assert.equal(x.c.skippedFiles().length,1);
+});
+
+// Tester regression (Premiere 25.6.2): Skip → the link's bin is deleted → Bin missing must not
+// drop the decision; after the bin is back the unchanged file is not in Needs you again.
+async function skipped(x){
+  x.state.files=[frag(),wav()];
+  const batch=await x.c.scan();
+  assert.equal(await x.c.rememberDecisions(batch,batch.changes.filter(c=>c.kind==="fragmented"),"defer"),true);
+  return Object.keys(JSON.parse(x.disk.saved).fileDecisions);
+}
+const keeps=(x,keys,why)=>{assert.deepEqual(Object.keys(JSON.parse(x.disk.saved).fileDecisions),keys,why);assert.equal(x.c.skippedFiles().length,1,why);};
+for(const how of ["create","choose"])test("Skip survives Bin missing and "+(how==="create"?"Create bin again":"Choose bin…"),async()=>{
+  const x=setup(),keys=await skipped(x);
+  x.inv.bins.length=0;
+  let batch=await x.c.scan();
+  assert.ok(batch.changes.some(c=>c.kind==="bin-missing"));
+  keeps(x,keys,"the decision stays while the bin is missing");
+  if(how==="create")await x.c.recreateLinkBin("a");
+  else{x.inv.bins.push({id:"n",path:"Other"});await x.c.chooseLinkBin("a",{id:"n",path:"Other"});}
+  batch=x.c.batch;
+  assert.equal(batch.changes.some(c=>c.kind==="fragmented"),false,"the unchanged file is not asked again");
+  assert.equal(summary(batch).needs,0);keeps(x,keys,"the decision stays after recovery");
+});
+test("a decision is kept while its link or path is not read or planned completely",async()=>{
+  const cases=[
+    ["unavailable link",x=>{x.state.files=[];x.state.error="Source unavailable";}],
+    ["paused link",x=>{x.state.files=[wav()];x.c.data.links[0].paused=true;}],
+    ["scan-slow link",x=>{x.state.files=[wav()];x.state.problems=[{kind:"scan-slow",path:"D:/Media",message:"slow",unobserved:true}];}],
+    ["scan-timeout path",x=>{x.state.files=[wav()];x.state.problems=[{kind:"scan-timeout",path:"D:/Media/a.mp4",message:"slow",unobserved:true}];}],
+    ["scan-error path",x=>{x.state.files=[wav()];x.state.problems=[{kind:"scan-error",path:"D:/Media/a.mp4",message:"failed",unobserved:true}];}],
+    ["ignored file",x=>{x.c.data.ignored=[{kind:"file",path:"D:/Media/a.mp4"}];}],
+    ["ignored folder",x=>{x.c.data.ignored=[{kind:"folder",path:"D:/Media"}];}],
+  ];
+  for(const [name,change] of cases){
+    const x=setup(),keys=await skipped(x);
+    change(x);await x.c.scan();keeps(x,keys,name);
+  }
+  // A failed analysis prunes nothing, even when the file looks gone.
+  const x=setup(),keys=await skipped(x);
+  x.state.files=[wav()];x.state.fail="Premiere is busy";
+  await assert.rejects(x.c.scan(),/busy/);keeps(x,keys,"failed analyze");
+});
+test("a decision is dropped when its file is deleted or changed, or its link is removed",async()=>{
+  let x=setup();await skipped(x);
+  x.state.files=[wav()];await x.c.scan();assert.deepEqual(x.c.skippedFiles(),[],"deleted from disk");
+  x=setup();await skipped(x);
+  x.state.files=[frag({mtime:5}),wav()];await x.c.scan();assert.deepEqual(x.c.skippedFiles(),[],"changed on disk");
+  x=setup();await skipped(x);
+  x.c.data.links=[];x.c.data.records={};await x.c.scan();
+  assert.deepEqual(x.c.skippedFiles(),[]);assert.deepEqual(JSON.parse(x.disk.saved).fileDecisions,{},"removed link");
 });
 
 test("statistics count a fragmented MP4 once per version, not per Sync",async()=>{

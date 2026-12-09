@@ -286,16 +286,22 @@ class Controller {
     for(const warning of batch.sequenceWarnings||[])this.warn(warning.message,warning.path,"sequence");
     return batch;
   }
-  // Drops remembered decisions whose problem a full scan no longer shows: the file is gone,
-  // changed or fixed. Links that were not read completely keep their entries.
+  // Drops remembered decisions whose file is gone or changed. Links that were not read and
+  // planned completely (paused, unavailable, bin missing, unread paths, ignored) keep theirs.
   async pruneDecisions(batch) {
     const store=this.data.fileDecisions;
     if(!store||!batch?.observed||batch.projectId!==this.projectId)return;
-    const scope={roots:[],unobserved:[],known:this.data.links.map(link=>P.resolve(P.dirname(batch.projectPath),link.folderPath))};
+    const ignored=this.data.ignored,shallow=[];
+    const scope={roots:[],unobserved:[],files:new Map(),known:this.data.links.map(link=>P.resolve(P.dirname(batch.projectPath),link.folderPath)),
+      hidden:path=>Ignore.matches(path,ignored)||shallow.some(root=>P.within(path,root)&&P.key(path)!==P.key(root)&&P.key(P.dirname(path))!==P.key(root))};
     for(const link of this.data.links){
       const scan=batch.scans?.[link.id];
-      if(link.paused||!scan||scan.error||scan.ignored)continue;
-      scope.roots.push(P.resolve(P.dirname(batch.projectPath),link.folderPath));
+      if(!scan||scan.error)continue;
+      for(const file of scan.files||[])scope.files.set(P.key(file.path),Decisions.fileVersion(file));
+      // Only a link that was read and planned completely can tell that a file is gone.
+      if(link.paused||scan.ignored||(batch.changes||[]).some(c=>c.kind==="bin-missing"&&c.linkId===link.id))continue;
+      const root=P.resolve(P.dirname(batch.projectPath),link.folderPath);
+      scope.roots.push(root);if(!link.subfolders)shallow.push(root);
       for(const problem of scan.problems||[])if(problem.unobserved)scope.unobserved.push(problem.path);
     }
     const next=Decisions.prune(store,batch.observed,scope);
@@ -314,10 +320,12 @@ class Controller {
       if(!await this.context())throw new Error("Choose an import project first.");
       if(batch?.projectPath&&(P.key(batch.projectPath)!==P.key(this.path)||batch.projectId!==this.projectId))throw new Error("The selected import project changed or was reopened. Scan again.");
       const previous=this.data.fileDecisions||{},events=[];let store=previous;
+      // A file of a saved link is marked: removing that link later drops the entry (prune).
+      const roots=this.data.links.map(link=>P.resolve(P.dirname(this.path),link.folderPath));
       for(const item of [].concat(items||[])){
         const r=Decisions.ref(item);
         if(!r||decision==="original"&&r.kind!=="fragmented")continue;
-        store=Decisions.remember(store,r,decision,{message:item.message||""});
+        store=Decisions.remember(store,r,decision,{message:item.message||"",...(roots.some(root=>P.within(r.path,root))?{linked:true}:{})});
         if(r.kind==="fragmented"&&decision==="skip")for(const label of ["seen","skip"]){const counted=Decisions.countOnce(store,r,label);store=counted.store;if(counted.counted)events.push(label);}
       }
       if(store===previous)return false;
