@@ -72,7 +72,7 @@ function planSync({ links, scans, inventory, records = {} }) {
         }
         const parts = target.split("/");
         for (let i=1;i<=parts.length;i++) { const path=parts.slice(0,i).join("/"); if (!binsByPath.has(path) && !targets.has(path)) { add({kind:"new-folder",linkId:link.id,path}); targets.add(path); } }
-      } else reused.push({ kind:"folder", path:target, itemId:matches[0].id });
+      } else reused.push({ kind:"folder", linkId:link.id, path:target, itemId:matches[0].id });
       managedPaths.set(dir.rel,target);
       next[link.id].dirs.push({...dir,binId:matches[0]?.id||null,binPath:target});
     }
@@ -93,7 +93,7 @@ function planSync({ links, scans, inventory, records = {} }) {
         owners.set(item.id,link.id);
         if (rename) add({kind: P.dirname(item.mediaPath) === P.dirname(file.path) ? "rename-file" : "move-file",linkId:link.id,path:file.path,from:item.mediaPath,itemId:item.id,target,name:P.basename(file.path),file});
         else if (item.parentPath !== target) add({kind:"reconcile-item",linkId:link.id,path:file.path,itemId:item.id,target,file});
-        else reused.push({kind:"file",path:file.path,itemId:item.id});
+        else reused.push({kind:"file",linkId:link.id,path:file.path,itemId:item.id});
       } else {
         const possible = missingFiles.filter(m=>!m.identity || !file.identity || m.identity===file.identity);
         if (possible.length) { add({kind:"conflict",blocking:true,linkId:link.id,path:file.path,message:"A managed source disappeared and this file cannot be identified reliably. Reconnect the existing item before importing."}); continue; }

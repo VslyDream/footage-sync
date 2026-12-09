@@ -20,7 +20,8 @@ function previewTree(batch, preview) {
     (parent ? parent.children : roots).push(node);
     return node;
   };
-  const reusedBins = new Map((batch.reused || []).filter(r => r.kind === "folder").map(r => [r.path,r.itemId]));
+  const reused = previewReused(batch, preview);
+  const reusedBins = new Map(reused.filter(r => r.kind === "folder").map(r => [r.path,r.itemId]));
   for (const link of links) {
     const dirs = new Map();
     binPaths.set(link.id, dirs);
@@ -42,7 +43,7 @@ function previewTree(batch, preview) {
       dirs.set(dir.binPath, path);
     }
   }
-  for (const file of batch.reused || []) {
+  for (const file of reused) {
     if (file.kind === "file") folder(P.dirname(file.path)).reused.push(file);
   }
   for (const c of batch.changes) {
@@ -87,9 +88,15 @@ function previewTree(batch, preview) {
   roots.forEach(summarize);
   return roots;
 }
+// SPEC §9: the preview scans every active link, but its reuse summary and details
+// belong to the shown bin ↔ folder mapping only (the links being created/edited).
+function previewReused(batch, preview) {
+  const ids = new Set(preview.drafts.map(link => link.id));
+  return (batch.reused || []).filter(r => ids.has(r.linkId));
+}
 function* branchItems(node, decisions) {
   yield* node.items;
   for (const change of node.decisions) if (decisions.has(change.id)) yield change;
   for (const child of node.children) yield* branchItems(child, decisions);
 }
-module.exports = {previewTree, branchItems};
+module.exports = {previewTree, previewReused, branchItems};
