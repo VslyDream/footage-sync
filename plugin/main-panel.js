@@ -13,6 +13,7 @@ class MainPanel {
     this.timelineProgress=root.querySelector("#timeline-progress");
     this.timelineFill=root.querySelector("#timeline-progress-fill");
     this.dots=[...this.spinner.querySelectorAll("circle")]; this.frame=0; this.count=0;
+    this.links=root.querySelector("#links"); this.updateDot=root.querySelector("#update-dot");
   }
   start() {
     if(this.started) return;
@@ -90,6 +91,12 @@ class MainPanel {
     this.syncIcon.style.display=this.busy?"none":"block";
     this.spinner.style.display=this.busy?"block":"none";
     this.fitCount(); this.animate(this.busy);
+  }
+  // SPEC §20.5: a small green dot on Links while a newer version exists (not blue count, not amber).
+  setUpdate(state) {
+    const on=Boolean(state?.badge||state?.available);
+    if(this.updateDot) this.updateDot.style.display=on?"block":"none";
+    this.links?.setAttribute?.("title",on?`Links — manage linked folders · Version ${state.latest} is available, see Settings`:"Links — manage linked folders");
   }
   animate(running) {
     if(!running||!this.layout||!this.started) {

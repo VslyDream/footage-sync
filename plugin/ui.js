@@ -28,6 +28,11 @@ class UI {
   }
   header(title,tabs=false) { return `<div class="window-header"><span class="brand">FS</span><strong>${esc(title)}</strong>${tabs?'<div id="tab-links" class="tab active" role="button" tabindex="0">Links</div><div id="tab-settings" class="tab" role="button" tabindex="0">Settings</div>':''}<div id="close-x" class="close-x" role="button" tabindex="0" title="Close">×</div></div>`; }
   close(d) { this.bind(d,"close-x",()=>d.close("cancel")); this.bind(d,"close",()=>d.close("cancel")); this.bind(d,"cancel",()=>d.close("cancel")); }
+  // The native folder picker; callers catch its errors and show them (SPEC §20.2).
+  async pickFolder() { return uxp.storage.localFileSystem.getFolder(); }
+  async notice(title,message) {
+    return this.modal("Footage Sync",this.header(title)+`<div class="body"><h2>${esc(title)}</h2><p>${esc(message)}</p></div><div class="footer">${button("close","Close")}</div>`,d=>this.close(d),{width:540,height:240});
+  }
   async error(message) {
     this.c.error=message; this.c.emit();
     await this.modal("Footage Sync",this.header("Needs attention")+`<div class="body"><div class="notice error">${esc(message)}</div><p>No source files were removed or changed.</p></div><div class="footer">${button("close","Close")}</div>`,d=>this.close(d),{width:540,height:250});
@@ -45,7 +50,7 @@ class UI {
     const choices=[];
     for(const project of await H.openProjects())for(const sequence of await project.getSequences())choices.push({projectPath:P.clean(project.path),projectName:project.name,sequenceId:String(sequence.guid),sequenceName:sequence.name});
     choices.sort((a,b)=>Number(/_Selects(?:\.prproj)?$/i.test(b.projectName)&&b.sequenceName==="Footage")-Number(/_Selects(?:\.prproj)?$/i.test(a.projectName)&&a.sequenceName==="Footage")||Sort.compareText(a.projectName,b.projectName)||Sort.compareText(a.sequenceName,b.sequenceName));
-    return this.modal("Choose Footage sequence",this.header("Footage sequence")+`<div class="body"><p>New video → V1 / A1. Native text on V2 uses the folder date, or its name when no date is found. The checkbox in Links turns appending on or off without forgetting this destination.</p>${choices.map((s,i)=>`<div id="sequence-${i}" class="option" role="button" tabindex="0"><strong>${esc(s.projectName)} → ${esc(s.sequenceName)}</strong><p class="path" title="${esc(s.projectPath)}">${esc(s.projectPath)}</p></div>`).join("")||'<p>Open the desired project and create its Footage sequence in Premiere, then return here.</p>'}</div><div class="footer">${button("cancel","Cancel")}</div>`,d=>{this.close(d);choices.forEach((s,i)=>this.bind(d,"sequence-"+i,()=>d.close(s)));},{width:760,height:500});
+    return this.modal("Choose Footage sequence",this.header("Footage sequence")+`<div class="body"><p>New video → V1 / A1. Native text on V2 uses the folder date, or its name when no date is found. Settings › Timeline turns adding on or off without forgetting this timeline.</p>${choices.map((s,i)=>`<div id="sequence-${i}" class="option" role="button" tabindex="0"><strong>${esc(s.projectName)} → ${esc(s.sequenceName)}</strong><p class="path" title="${esc(s.projectPath)}">${esc(s.projectPath)}</p></div>`).join("")||'<p>Open the desired project and create its Footage sequence in Premiere, then return here.</p>'}</div><div class="footer">${button("cancel","Cancel")}</div>`,d=>{this.close(d);choices.forEach((s,i)=>this.bind(d,"sequence-"+i,()=>d.close(s)));},{width:760,height:500});
   }
   ignoreSource(change,batch){
     const link=batch.links?.find(l=>l.id===change.linkId),root=link?P.resolve(P.dirname(batch.projectPath),link.folderPath):"";
@@ -72,7 +77,8 @@ class UI {
   async addMarkers(batch,chosen=null) {
     this.openDialogs=(this.openDialogs||0)+1;this.c.dialogOpen=true;
     try {
-      const file=await uxp.storage.localFileSystem.getFileForOpening({types:["txt"]});if(!file)return;
+      // SPEC §20.2: the picker opens or the reason is shown; nothing goes to the Sync error row.
+      let file;try{file=await uxp.storage.localFileSystem.getFileForOpening({types:["txt"]});}catch(e){await this.notice("Couldn't open the file picker",(e?.message||String(e))+". Try again, or put the TXT next to its video so Sync finds it.");return;}if(!file)return;
       if(chosen){const confirm=await this.modal("Add source clip markers",this.header("Add markers from TXT")+`<div class="body"><h2>${esc(P.basename(file.nativePath))}</h2><p>Source clip: ${esc(chosen.name||P.basename(chosen.path))}</p><p class="path" title="${esc(chosen.path)}">${esc(chosen.path)}</p><p>The assignment is applied during Sync.</p></div><div class="footer">${button("cancel","Cancel")}${button("use-clip","Use this clip",true)}</div>`,d=>{this.close(d);this.bind(d,"use-clip",()=>d.close("confirm"));},{width:680,height:300});if(confirm==="confirm")await this.c.chooseMarkers(chosen,file.nativePath);return;}
       const {ranked,suggested}=markerTargets(batch.media||[],file.nativePath);let selected=suggested;
       const entry=await this.modal("Add source clip markers",this.header("Add markers")+`<div class="body"><h2>${esc(P.basename(file.nativePath))}</h2><p>${suggested?"A matching clip is selected. Confirm or choose another clip.":"Choose the source clip for this TXT. No unique name match was found."}</p><p class="muted">Markers will be applied during Sync. Existing markers may require Review.</p><sp-textfield id="clip-search" placeholder="Search clips by name or path"></sp-textfield><div id="clip-targets" class="choice-list marker-targets"></div></div><div class="footer"><span id="selected-clip" class="hint path"></span>${button("cancel","Cancel")}${button("use-clip","Use this clip",true)}</div>`,d=>{

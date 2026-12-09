@@ -23,8 +23,11 @@ function folderLabel(path){
   }
 }
 const enabled=(settings={})=>settings.sequenceEnabled===undefined?Boolean(settings.sequenceTarget):settings.sequenceEnabled===true;
+// SPEC §20.4: the one switch "Add new videos to a timeline" (default On). Stored in the same
+// settings.sequenceEnabled; enabled() above is whether appending actually happens (needs a target).
+const timelineOn=(settings={})=>settings?.sequenceEnabled!==false;
 function fullRange({start,duration,inPoint,outPoint,fps}){
   const close=(a,b,tolerance=0.000001)=>Math.abs(a-b)<=tolerance;
   return Number.isFinite(duration)&&duration>0&&Number.isFinite(inPoint)&&Number.isFinite(outPoint)&&fps>0&&(inPoint<0||close(inPoint,0)||close(inPoint,start))&&(outPoint<0||close(outPoint,duration,1/fps+0.000001)||close(outPoint,start+duration,1/fps+0.000001));
 }
-module.exports={VIDEO,folderDate,folderLabel,enabled,compare,fullRange};
+module.exports={VIDEO,folderDate,folderLabel,enabled,timelineOn,compare,fullRange};

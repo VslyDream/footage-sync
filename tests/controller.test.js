@@ -314,6 +314,20 @@ test("the sequence checkbox pauses appends without forgetting the target or back
   x.setFiles([dated(),dated("clip2")]);await x.c.apply(await x.c.scan());assert.equal(x.sequence.receipts.length,1);
 });
 
+test("SPEC §20.4: the timeline switch Off pauses a saved append and On brings it back; the target is kept",async()=>{
+  const x=await withSequence();x.setFiles([dated()]);x.sequence.apply=async(entry,item,save)=>{entry.attempt={start:0};await save();throw new Error("Host failed after insertion");};
+  await x.c.apply(await x.c.scan());assert.equal(x.c.data.sequenceQueue.length,1);
+  await x.c.setSequenceEnabled(false);
+  const off=await x.c.scan();assert.equal(off.changes.length,0,"no timeline item while Off");assert.deepEqual(off.sequenceWarnings,[]);
+  await x.c.apply(off);assert.equal(x.c.data.sequenceQueue.length,1,"the saved append waits");assert.deepEqual(x.c.data.settings.sequenceTarget,target);
+  await x.c.setSequenceEnabled(true);const on=await x.c.scan();assert.deepEqual(on.changes.map(c=>c.kind),["sequence-review"]);
+});
+test("SPEC §20.4: switching On without a chosen timeline returns to the default, with no Needs-you row",async()=>{
+  const x=setup();await x.c.context();await x.c.setSequenceEnabled(false);assert.equal(x.c.data.settings.sequenceEnabled,false);
+  await x.c.setSequenceEnabled(true);assert.equal("sequenceEnabled" in x.c.data.settings,false);
+  x.setFiles([dated()]);const batch=await x.c.scan();assert.equal(batch.changes.some(c=>["append-footage","sequence-error"].includes(c.kind)),false);
+});
+
 test("an unavailable sequence leaves media import selectable and Import files only skips its append",async()=>{
   const x=await withSequence();x.setFiles([dated()]);x.sequence.snapshot=async()=>{throw Error("Selected sequence is closed");};
   const batch=await x.c.scan();assert.equal(batch.hasBlocking,true);assert.equal(batch.changes.find(c=>c.kind==="new-file").blocking,false);

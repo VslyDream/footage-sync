@@ -24,7 +24,10 @@ async function main(){
   assert.equal(await page.locator("dialog").count(),1);await click("tab-links");await click("add");await page.locator("#folder").waitFor();await capture("add-link");
   await page.locator("#folder input").fill("D:/Media");await click("choose-existing");await page.locator("#project-root").waitFor();await capture("bin-tree");await click("bin-expand-1");assert.deepEqual(await page.locator("dialog .bin-options .bin-label").allTextContents(),["Exports","Footage","Audio","Video"],"bins alphabetically (SPEC §20.3)");await click("bin-select-3");
   await page.waitForFunction(()=>!document.querySelector("#analyze").disabled);await click("browse");await page.locator("#folder").waitFor();assert.equal(await page.locator("#folder input").inputValue(),"D:/Media");assert.match(await page.locator("#choose-existing").textContent(),/Footage\/Video/);await click("cancel");
-  await click("sequence-enabled");assert.equal(await page.evaluate(()=>fixture.c.data.settings.sequenceEnabled),false);await click("sequence-enabled");
+  // SPEC §20.4: one timeline switch, in Settings; Links shows only the targets.
+  assert.equal(await page.locator("dialog #sequence-enabled").count(),0);await click("tab-settings");
+  await page.locator("dialog #timeline-on input").uncheck();await page.waitForFunction(()=>fixture.c.data.settings.sequenceEnabled===false);
+  await page.locator("dialog #timeline-on input").check();await page.waitForFunction(()=>fixture.c.data.settings.sequenceEnabled===true);await click("tab-links");
   await click("link-menu-0");await click("menu-item-1");await page.locator("#folder-nodes").waitFor();await capture("exclude-subfolders");await page.locator("#folder-sync-1 input").uncheck();await click("save-exclusions");await page.waitForFunction(()=>fixture.c.data.ignored.some(r=>r.origin==="excluded"));assert.equal(await page.evaluate(()=>fixture.c.data.ignored[0].origin),"excluded");
   await click("tab-history");await page.evaluate(()=>{const {c}=fixture;c.data.history=[{time:new Date().toISOString(),trigger:"Sync",count:2,duration:4400,status:"completed",project:"Footage",changes:[{kind:"new-file",path:"D:/Media/c.mp4",timeline:true},{kind:"clip-markers",path:"D:/Media/interview.mp4",markers:7}]},{time:new Date().toISOString(),trigger:"Sync",count:1,status:"failed",error:"The project is read-only",stage:"Importing files",changes:[{kind:"new-file",path:"D:/Media/a.mp4"}]}];c.emit();});await click("history-group-0");await capture("history");await click("history-run-1");await capture("history-failed");await click("close");await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
   await page.evaluate(()=>{
@@ -224,6 +227,76 @@ async function main(){
   await page.evaluate(()=>{fixture.ui.management();});await page.locator("dialog #rows .link-row").first().waitFor();
   assert.match(await page.locator("dialog #rows .link-row").first().textContent(),/1 file excluded/);
   await click("close");
+  // v0.3 (SPEC §20.5): a new version — banner once, update window, then only the marks stay.
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  await page.evaluate(async()=>{const {c,ui}=fixture;c.busy=false;c.operation=null;c.error=null;c.skippedFiles=()=>[];c.batch.warnings=[];c.batch.sequenceWarnings=[];c.batch.hasBlocking=false;c.data.ignored=[];
+    c.data.links=[{id:"link",binId:"video",binPath:"Footage/Video",folderPath:"D:/Media",subfolders:true},{id:"audio",binId:"audio",binPath:"Footage/Audio",folderPath:"D:/Audio",subfolders:true}];c.batch.links=c.data.links;c.batch.scans={};
+    c.batch.changes=[{id:"0",kind:"new-file",linkId:"link",path:"D:/Media/2026-12-08/A001_C001.mp4",file:{size:2.1e9}},{id:"1",kind:"append-footage",linkId:"link",path:"D:/Media/2026-12-08/A001_C001.mp4",entry:{key:"a"}},{id:"2",kind:"new-file",linkId:"audio",path:"D:/Audio/interview.wav",file:{size:3.2e7}}];
+    c.data.settings.sequenceEnabled=true;c.data.history=[{time:new Date().toISOString(),trigger:"Sync",count:2,duration:4400,status:"completed",project:"Footage",sequence:"Selects / Footage",changes:[{kind:"new-file",path:"D:/Media/c.mp4",timeline:true}]}];
+    window.checks=[];window.bannerShown=0;
+    const updates=ui.services.updates;updates.setState({latest:"0.4.0",available:true,bannerPending:true,badge:true,releaseUrl:"https://github.com/VslyDream/footage-sync/releases/tag/v0.4.0"});
+    await ui.checkUpdates(false);ui.status();});
+  await page.locator("dialog #update-banner .update-dot").waitFor();
+  assert.match(await page.locator("dialog #update-banner").textContent(),/Version 0\.4\.0 is available\s*Update…/);
+  assert.equal(await page.evaluate(()=>window.bannerShown),1);assert.equal(await page.locator("dialog #tab-update").isVisible(),true);
+  await page.mouse.move(0,0);await page.locator("dialog").screenshot({path:path.join(v03,"update-banner.png")});captures.push("v0.3/update-banner");
+  await click("banner-update");await page.locator("dialog #agent-prompt").waitFor();
+  assert.match(await page.locator("dialog #agent-prompt").inputValue(),/github\.com\/VslyDream\/footage-sync.*com\.vsly\.footage-sync_0\.3\.0/s);
+  await click("copy-prompt");await page.waitForFunction(()=>document.querySelector("dialog #copy-prompt").textContent==="Copied");
+  await page.evaluate(()=>{fixture.ui.lastSettingsCheck=0;window.urlResult={ok:false,reason:"The user declined."};});await click("open-release");await page.locator("dialog #release-url").waitFor({state:"visible"});
+  await page.mouse.move(0,0);await page.locator("dialog").screenshot({path:path.join(v03,"update-dialog.png")});captures.push("v0.3/update-dialog");
+  await click("close");await page.locator("dialog #tab-changes").waitFor();
+  assert.equal(await page.locator("dialog #update-banner").isVisible(),false,"the banner is shown once");assert.equal(await page.locator("dialog #tab-update").isVisible(),true);
+  // Settings: the whole tab (dialog stretched to its content) and the normal, scrolling size.
+  await click("tab-settings");await page.locator("dialog #stats-summary .stats-item").first().waitFor();
+  await page.waitForFunction(()=>window.checks.includes(true),null,{timeout:3000});
+  assert.match(await page.locator("dialog .settings-body").textContent(),/Version 0\.3\.0\s*Version 0\.4\.0 is available · Update…\s*Check for updates\s*Report a bug/);
+  assert.match(await page.locator("dialog .settings-body").textContent(),/Changes apply in the background\. A file that needs a decision waits in Changes while the rest applies/);
+  await page.mouse.move(0,0);
+  const overflow=await page.locator("dialog #view-scroll").evaluate(el=>el.scrollHeight-el.clientHeight);
+  await page.locator("dialog").screenshot({path:path.join(v03,"settings-scroll.png")});
+  await page.setViewportSize({width:1200,height:Math.max(820,670+overflow+60)});
+  await page.evaluate(extra=>{const d=document.querySelector("dialog");d.style.height=(670+extra)+"px";},overflow);
+  await page.locator("dialog").screenshot({path:path.join(v03,"settings.png")});captures.push("v0.3/settings");
+  await page.evaluate(()=>{document.querySelector("dialog").style.height="670px";});await page.setViewportSize({width:1200,height:820});
+  // Report a bug: declined browser → the address as text.
+  await click("report-bug");await page.locator("dialog #bug-url").waitFor();assert.equal(await page.locator("dialog #bug-url").inputValue(),"https://github.com/VslyDream/footage-sync/issues/new");
+  await page.evaluate(()=>{window.urlResult=null;});await click("report-bug");await page.locator("dialog #bug-url").waitFor({state:"detached"});
+  // Statistics: the switch saves at once; What is sent shows the next payload.
+  await page.locator("dialog #stats-send input").uncheck();await page.waitForFunction(()=>fixture.c.stats.isSendingEnabled()===false);await page.locator("dialog #stats-send input").check();
+  await click("stats-what");await page.locator("dialog #stats-payload").waitFor();
+  const payload=JSON.parse(await page.locator("dialog #stats-payload").inputValue());assert.equal(payload.counters.filesVideo,45);assert.equal(JSON.stringify(payload).includes("D:/"),false);
+  await page.mouse.move(0,0);await page.locator("dialog").screenshot({path:path.join(v03,"stats-what-is-sent.png")});captures.push("v0.3/stats-what-is-sent");
+  await click("close");await page.locator("dialog #tab-settings.active").waitFor();
+  // SPEC §20.4: timeline Off — no timeline words anywhere outside the Settings switch.
+  await page.locator("dialog #timeline-on input").uncheck();await page.waitForFunction(()=>fixture.c.data.settings.sequenceEnabled===false);
+  await page.evaluate(()=>{const {c}=fixture;c.batch.changes=c.batch.changes.filter(x=>x.kind!=="append-footage");c.emit();});
+  const words=/timeline|sequence/i,seen={};
+  for(const tab of ["changes","history","links"]){await click("tab-"+tab);seen[tab]=await page.locator("dialog").evaluate(d=>d.innerText+" "+[...d.querySelectorAll("[title]")].map(e=>e.title).join(" "));}
+  await click("window-more");seen.menu=await page.locator("dialog #active-menu").innerText();await click("menu-dismiss");
+  for(const [k,v] of Object.entries(seen))assert.doesNotMatch(v,words,k+": "+(v.match(words)||[])[0]);
+  assert.match(seen.menu,/Change import project…/);
+  await click("tab-links");await page.mouse.move(0,0);await page.locator("dialog").screenshot({path:path.join(v03,"settings-timeline-off-links.png")});captures.push("v0.3/settings-timeline-off-links");
+  await click("tab-settings");const settingsText=await page.locator("dialog .settings-body").innerText();
+  assert.doesNotMatch(settingsText.replace(/Timeline\s*Add new videos to a timeline\s*Off:[^\n]*/,""),words);
+  await page.evaluate(()=>{fixture.c.data.settings.sequenceEnabled=true;});await click("close");
+  // Main Panel: the update dot on Links next to the blue count and the amber attention, column and row.
+  await page.waitForFunction(()=>document.querySelectorAll("dialog").length===0);
+  await page.evaluate(m=>{window.panelMarkup=m;},fs.readFileSync(path.resolve("plugin/index.html"),"utf8").match(/<main[^>]*>([\s\S]*)<\/main>/)[1]);
+  await page.evaluate(()=>{
+    const markup=s=>'<div style="display:inline-block;vertical-align:top;margin:0 28px 0 0;background:#232323;border:1px solid #3a3a3a"><div style="font:11px Segoe UI;color:#8f8f96;padding:4px 6px">'+s.label+'</div><div style="width:'+s.w+'px;height:'+s.h+'px;position:relative"><main id="main-panel" class="main-panel vertical" style="width:100%;height:100%;background:#232323">'+document.querySelector("#panel-template").innerHTML+'</main></div></div>';
+    const host=document.createElement("div");host.id="panel-shot";host.style.cssText="position:fixed;left:0;top:0;padding:16px;background:#1b1b1b;z-index:10";
+    const tpl=document.createElement("template");tpl.id="panel-template";tpl.innerHTML=window.panelMarkup;document.body.appendChild(tpl);
+    const sizes=[{label:"column 52 × 262",w:52,h:262},{label:"row 300 × 70",w:300,h:70},{label:"column, update only",w:52,h:262}];
+    host.innerHTML=sizes.map(markup).join("");document.body.appendChild(host);
+    const {MainPanel}=load("./main-panel");
+    [...host.querySelectorAll("main")].forEach((root,i)=>{const p=new MainPanel(root);p.start();p.update(i<2?{batch:{changes:[{id:"0",kind:"new-file",path:"a"},{id:"1",kind:"new-file",path:"b"},{id:"2",kind:"conflict",path:"c",blocking:true}],hasBlocking:true}}:{batch:{changes:[]}});p.setUpdate({badge:true,latest:"0.4.0"});});
+  });
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator("#panel-shot .update-dot").first().isVisible(),true);
+  assert.match(await page.locator("#panel-shot #links").first().getAttribute("title"),/Version 0\.4\.0 is available/);
+  await page.locator("#panel-shot").screenshot({path:path.join(v03,"main-panel-update.png")});captures.push("v0.3/main-panel-update");
+  await page.evaluate(()=>document.querySelector("#panel-shot").remove());
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,"browser-result.json"),JSON.stringify({passed:true,screens:captures.length,captures,checks:["four tabs","autosave","grouped decisions","row and window menus","picker restoration","bin tree","saved exclusions","timeline toggle","single modal","history success/failure","new-link preview","live progress","links tree"],errors},null,2));console.log("Browser UI checks passed; screenshots in artifacts/ui-redesign.");
  }catch(e){console.error(await page.evaluate(()=>({error:window.fixture?.c.error,text:document.querySelector('dialog')?.innerText})));await page.screenshot({path:path.join(out,"failure.png")});throw e;}finally{await browser.close();}
 }

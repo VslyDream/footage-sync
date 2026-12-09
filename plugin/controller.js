@@ -101,8 +101,11 @@ class Controller {
   async setSequenceEnabled(enabled){
     if(this.busy)throw new Error("Wait for the current sync to finish.");
     if(!await this.context())throw new Error("Choose an import project first.");
-    const previous=this.data.settings.sequenceEnabled;this.data.settings.sequenceEnabled=Boolean(enabled);
-    try{await this.persist();}catch(e){this.data.settings.sequenceEnabled=previous;throw e;}
+    // SPEC §20.4: Off keeps the target and pauses saved appends. On without a chosen timeline goes
+    // back to the default (nothing to append, no Needs-you row until a timeline is chosen).
+    const previous=this.data.settings.sequenceEnabled;
+    if(enabled&&!this.data.settings.sequenceTarget)delete this.data.settings.sequenceEnabled;else this.data.settings.sequenceEnabled=Boolean(enabled);
+    try{await this.persist();}catch(e){if(previous===undefined)delete this.data.settings.sequenceEnabled;else this.data.settings.sequenceEnabled=previous;throw e;}
     this.batch=null;this.emit();
   }
   async setIgnored(value,remove=false){
