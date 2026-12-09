@@ -28,8 +28,15 @@ function emptyMarkerReceipts(previous,warnings,inventory){
   }
   return receipts;
 }
+// What the window shows of a batch: a quiet refresh that finds the same redraws nothing.
+function batchSignature(b){
+  if(!b)return "";
+  try{return JSON.stringify([(b.changes||[]).map(c=>[c.kind,c.path,c.from,c.target,c.itemId,c.linkId,c.blocking,c.transient,c.message,c.canCreate,c.checkpoint,c.file?.size,c.file?.mtime,c.file?.identity,c.source?.path,c.source?.signature,c.source?.revision,c.entry?.key,c.entry?.attempt,c.entry?.failure]),b.warnings,b.sequenceWarnings,b.skipped,(b.reused||[]).length,b.timeline,
+    Object.entries(b.scans||{}).map(([id,s])=>[id,s.error,s.ignored,(s.files||[]).map(f=>[f.path,f.size,f.mtime]),(s.dirs||[]).map(d=>d.rel),(s.txts||[]).length,s.problems])]);}
+  catch(_){return null;}
+}
 class Controller {
-  constructor(options={}) { this.stats=options.stats!==undefined?options.stats:StatsHost; this.problemKinds=[]; this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; }
+  constructor(options={}) { this.stats=options.stats!==undefined?options.stats:StatsHost; this.problemKinds=[]; this.data=Store.defaults(); this.scanner=new Scanner(); this.project=null; this.path=""; this.busy=false; this.batch=null; this.error=null; this.listeners=[]; this.ticks=0; this.visible=false; this.dialogOpen=false; this.refreshing=null; this.explicit=0; }
   onChange(fn) { this.listeners.push(fn); }
   track(name,...args) {
     try{const result=this.stats?.[name]?.(...args);if(result&&typeof result.then==="function")Promise.resolve(result).catch(()=>{});}catch(_){/* Statistics never affect Sync. */}
@@ -351,7 +358,26 @@ class Controller {
     if(!this.busy)await this.scan(undefined,true).catch(e=>{this.error=e.message;this.emit();});
     return true;
   }
+  // SPEC §19, §20.3: the 5-second poll while only the main window is open. It reads disk and
+  // Premiere like a scan but never shows a running operation, never applies and never takes
+  // the busy state, so the window stays usable. The result is dropped when anything else
+  // replaced the batch or started meanwhile; it is redrawn only when it differs.
+  async refresh() {
+    if(this.busy||this.refreshing)return false;
+    const before=this.batch,explicit=this.explicit;let batch=null;
+    this.refreshing=this.analyze().catch(()=>null);
+    try{batch=await this.refreshing;}finally{this.refreshing=null;}
+    if(!batch||this.busy||this.batch!==before||this.explicit!==explicit||(this.canRefresh&&!this.canRefresh()))return false;
+    // A decision remembered during the read applies to the new batch too.
+    Decisions.applyToBatch(batch,this.data.fileDecisions||{});
+    this.batch=batch;await this.pruneDecisions(batch);
+    const changed=batchSignature(batch)!==batchSignature(before);
+    if(changed)this.emit();
+    return changed;
+  }
   async scan(links,background=false) {
+    // An explicit scan waits for a quiet refresh, whose result is then dropped.
+    this.explicit++;if(this.refreshing)await this.refreshing;
     if(this.busy) {if(links)throw new Error("Wait for the current sync to finish before analyzing links.");return this.batch;}
     this.begin(links?"Analyze links":"Scan");let failure;
     try { const batch=await this.analyze(links);if(!links){this.batch=batch;await this.pruneDecisions(batch);}this.error=null;return batch; }
@@ -377,6 +403,7 @@ class Controller {
     }finally{this.busy=false;this.emit();}
   }
   async apply(batch,selected,decisions={},options={}) {
+    this.explicit++;if(this.refreshing)await this.refreshing;
     if(this.busy) throw new Error("A sync is already running.");
     this.begin("Sync");let failure,run,historySaved=false,mutationStarted=false;const completedChanges=[];
     try {
@@ -567,7 +594,9 @@ class Controller {
     this.track("maybeSend");
     this.timer=setInterval(async()=>{
       this.ticks++;
-      if(this.busy||this.dialogOpen) return;
+      if(this.busy) return;
+      // Only the main window open: refresh its data quietly, never apply (SPEC §19, §20.3).
+      if(this.dialogOpen) { if(this.canRefresh?.()) await this.refresh().catch(()=>{}); return; }
       // A problem of one path does not hold back the rest; a decision item does (SPEC §6, §20.2).
       // An open fragmented MP4 and a missing link bin wait alone (SPEC §6 2026-12-09, §20.2).
       try { await this.scan(undefined,true); const ready=this.data.settings.mode==="AUTO" && this.batch && !this.batch.autoWaits ? Decisions.automatic(this.batch.changes) : []; if(ready.length) await this.apply(this.batch,ready.map(c=>c.id),{}, {trigger:"Automatic sync"}); }

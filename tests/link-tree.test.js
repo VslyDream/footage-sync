@@ -159,3 +159,34 @@ test("Links: paused and unread links explain why there is no tree",async()=>{
   y.x.ui.interact=async(title,d)=>{assert.match(d.querySelector("#rows").innerHTML,/Not checked yet/);await d.querySelector("#close").click();};
   await y.x.ui.management();
 });
+
+// P2-01: a quiet refresh under the open window redraws the new data with the same view state.
+test("Links: a background refresh shows a new file and keeps open branches, choices and checkboxes",async()=>{
+  const {x}=linksFixture();let step=0;
+  x.ui.interact=async(title,d)=>{
+    step++;const rows=()=>d.querySelector("#rows").innerHTML;
+    assert.equal(x.ui.windowIdle(),true,"only the window is open");
+    await d.querySelector("#link-expand-0").click();
+    const day2=[...rows().matchAll(/id="(lt0-\d+-toggle)"[^>]*>[^<]*Day 02/g)][0][1];await d.querySelector("#"+day2).click();
+    await d.querySelector("#lt0-only").click();await d.querySelector("#lt0-all").click();
+    const state=x.ui.view.changes,[frag,file]=x.c.batch.changes;
+    state.decide(frag,"original");state.check(file,false);
+    // A context menu or a nested dialog on top of the window stops the refresh.
+    x.ui.menuOpen="link-menu-0";assert.equal(x.ui.windowIdle(),false);x.ui.menuOpen=false;
+    x.ui.openDialogs++;assert.equal(x.ui.windowIdle(),false);x.ui.openDialogs--;
+    x.c.busy=true;assert.equal(x.ui.windowIdle(),false,"Apply running");x.c.busy=false;
+    // The poll replaces the batch with a new object, as Controller.refresh() does.
+    const scans={l:scanOf(["Day 01/A/a1.mp4","Day 01/A/a2.mp4","Day 02/c1.mp4","Day 02/c2.mp4","Day 02/poll-probe.mp4"])};
+    x.c.batch={...x.c.batch,scans,changes:[...x.c.batch.changes.map(c=>({...c})),{id:"2",kind:"new-file",linkId:"l",path:ROOT+"/Day 02/poll-probe.mp4",file:{size:1,mtime:1}}]};
+    x.c.emit();
+    const html=rows();
+    assert.match(html,/poll-probe\.mp4/,"the new file appears without Check now");
+    assert.match(html,/5 files · 2 pending · 1 ignored/);
+    assert.match(html,/c1\.mp4/,"Day 02 stays open");assert.match(html,/a2\.mp4/,"the problem branch stays open");
+    assert.equal(state.decision(x.c.batch.changes[0]),"original","the choice survives the new batch");
+    assert.equal(state.selected(x.c.batch.changes[1],x.c.batch),false,"the unchecked file stays unchecked");
+    await d.querySelector("#close").click();
+  };
+  await x.ui.management();
+  assert.equal(step,1);
+});

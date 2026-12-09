@@ -9,7 +9,7 @@ const chip=(text,amber=false)=>`<span class="tag ${amber?"amber":""}">${esc(text
 const size=n=>n>=1e9?(n/1e9).toFixed(1)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":Math.round(n/1e3)+" KB";
 const time=t=>t?new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"never";
 const elapsed=n=>Math.floor(n/60000)+":"+String(Math.floor(n/1000)%60).padStart(2,"0");
-const {processStages,willAppend}=require("./core/process-view");
+const {processStages}=require("./core/process-view");
 const editor=Symbol("return to editor");
 const ISSUES_URL="https://github.com/VslyDream/footage-sync/issues/new";
 const RELEASES_URL="https://github.com/VslyDream/footage-sync/releases";
@@ -147,21 +147,30 @@ module.exports.redesign=(Base,{H})=>class extends Base {
     await this.ignorePath(path,"file");
   }
   // services.updates: the shared host/updates instance (openFolder, copy) created in index.js.
-  constructor(c,services={}){super(c);this.services=services||{};this.view={tab:"changes",changes:new V.ChangesState(),search:"",historySearch:"",history:0,scroll:{},linkTree:{open:new Set(),links:new Map(),notes:new Map()}};}
-  update(){if(!this.c.busy){this.runningCount=null;this.runningChanges=null;this.runSelection=null;}this.mainPanel?.update(this.c);this.refreshWindow?.();}
+  constructor(c,services={}){super(c);this.services=services||{};c.canRefresh=()=>this.windowIdle();this.view={tab:"changes",changes:new V.ChangesState(),search:"",historySearch:"",history:0,scroll:{},linkTree:{open:new Set(),links:new Map(),notes:new Map()}};}
+  update(){if(!this.c.busy&&!this.c.refreshing){this.runningCount=null;this.runningChanges=null;this.runSelection=null;}this.mainPanel?.update(this.c);this.refreshWindow?.();}
   header(title,tabs=false){return tabs?`<div class="window-header"><span class="brand">FS</span>${["changes","history","links","settings"].map(t=>action("tab-"+t,t[0].toUpperCase()+t.slice(1)+(t==="changes"?'<span id="tab-count" class="count"></span>':"")+(t==="settings"?'<span id="tab-update" class="update-mark" role="button" tabindex="0" style="display:none"></span>':""),"tab")).join("")}${action("window-more","⋯","more window-more")}</div>`:"";}
   management(){return this.openWindow("links");}
   status(){return this.openWindow("changes");}
   review(batch){this.c.batch=batch;return this.openWindow("changes");}
-  async sync(){if(this.c.busy)return this.status();try{const batch=await this.c.scan();if(batch.hasBlocking)return this.review(batch);await this.c.apply(batch);}catch(e){this.c.error=e.message;return this.status();}}
+  // An open window would hold the native import until it is closed (see startApply).
+  async sync(){if(this.c.busy)return this.status();try{const batch=await this.c.scan();if(batch.hasBlocking)return this.review(batch);if(this.windowDialog)this.leave();await this.c.apply(batch);}catch(e){this.c.error=e.message;return this.status();}}
   saveWindow(){const d=this.windowDialog;if(!d)return;const body=d.querySelector("#view-scroll");if(body)this.view.scroll[this.renderedTab||this.view.tab]=body.scrollTop||0;}
+  // Premiere UXP modals capture editor input and hold native work (media import, timeline
+  // inserts) until they close. Every Apply therefore runs with the window closed, whatever
+  // the timeline setting and whatever the batch holds; Status reopens the progress.
   startApply(batch,selection,options=selection.options){
     const selected=new Set(selection.selected);
     this.runningCount=selection.count;
     this.runningChanges=batch.changes.filter(c=>selected.has(c.id));
     this.runSelection=selection;
-    const appends=!options.filesOnly&&this.runningChanges.some(c=>willAppend(c,selection.decisions));
-    return {appends,pending:this.c.apply(batch,selection.selected,selection.decisions,options)};
+    return this.c.apply(batch,selection.selected,selection.decisions,options);
+  }
+  // SPEC §19, §20.3: the poll may refresh the data under the main window only while nothing
+  // sits on top of it (a nested dialog, a picker, a menu) and the user is not typing in it.
+  windowIdle(){
+    if(!this.windowDialog||this.c.busy||this.menuOpen||(this.openDialogs||0)!==this.windowDepth)return false;
+    try{const el=document.activeElement;return !(el&&/^(SP-TEXTFIELD|INPUT|TEXTAREA)$/i.test(el.tagName||""));}catch(_){return true;}
   }
   async openWindow(tab="changes"){
     if(this.windowDialog){this.saveWindow();this.view.tab=tab;this.renderWindow();return;}
@@ -172,7 +181,7 @@ module.exports.redesign=(Base,{H})=>class extends Base {
       for(;;){
         let timer,result;
         try{result=await this.modal("Footage Sync",this.header("Footage Sync",true)+'<div id="update-banner" style="display:none"></div><div id="management-content" class="view-content"></div><div id="menu-host"></div>',d=>{
-          this.windowDialog=d;this.close(d);
+          this.windowDialog=d;this.windowDepth=this.openDialogs||0;this.close(d);
           for(const t of ["changes","history","links","settings"])this.bind(d,"tab-"+t,()=>{this.saveWindow();this.view.tab=t;this.renderWindow();});
           this.bind(d,"window-more",()=>this.menu(d,[{text:"Add markers from TXT…",hint:"Pick a TXT, then the clip it belongs to",disabled:this.c.busy,run:()=>this.leave({action:"markers"})},{text:`Ignored files and folders (${(this.c.data.ignored||[]).length})…`,run:()=>this.leave({action:"ignored"})},{text:Dates.timelineOn(this.c.data.settings)?"Change import project or timeline…":"Change import project…",separator:true,disabled:this.c.busy,run:()=>this.leave({action:"targets"})}],"window-more"));
           this.bind(d,"tab-update",()=>this.leave({action:"update"}));this.showBannerIfDue();
@@ -187,9 +196,8 @@ module.exports.redesign=(Base,{H})=>class extends Base {
         }
         try{
           if(result.action==="apply"){
-            const {appends,pending}=this.startApply(result.batch,result.selection);
-            pending.catch(e=>{this.c.error=e.message;}).finally(()=>{this.view.changes.clearDeferred();this.update();});
-            if(appends)return;
+            this.startApply(result.batch,result.selection).catch(e=>{this.c.error=e.message;}).finally(()=>{this.view.changes.clearDeferred();this.update();});
+            return;
           }
           else if(result.action==="check")await this.c.scan();
           else if(result.action==="add"){if(await this.add()===editor)return;}
@@ -471,17 +479,12 @@ module.exports.redesign=(Base,{H})=>class extends Base {
         const result=await this.modal("New link",'<div id="management-content" class="view-content"></div><div id="menu-host"></div>',d=>this.changesView(d,batch,state,preview),{width:950,height:650});
         if(result?.action==="apply"){
           this.c.data.ignored=previewRules;
-          const {appends,pending}=this.startApply(batch,result.selection,{...result.selection.options,trigger:"New link · "+(drafts[0].binPath||"Project root")});
-          const applied=pending.catch(e=>{
+          // Like Changes Apply: the preview and the Links window stay closed while it runs.
+          this.startApply(batch,result.selection,{...result.selection.options,trigger:"New link · "+(drafts[0].binPath||"Project root")}).catch(e=>{
             if(this.c.data.links!==batch.links&&this.c.data.ignored===previewRules)this.c.data.ignored=originalIgnored;
-            throw e;
+            this.c.error=e.message;this.update();
           });
-          if(appends){
-            applied.catch(e=>{this.c.error=e.message;this.update();});
-            return editor;
-          }
-          await applied;
-          return;
+          return editor;
         }
         if(result?.action==="markers"){await this.addMarkers(batch,result.entry);continue;}
         if(result?.action==="pick-ignore-file"){await this.ignorePreviewFile(result.files);continue;}

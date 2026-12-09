@@ -7,6 +7,7 @@ const test=require("node:test"),assert=require("node:assert/strict"),fs=require(
 const {ChangesState,summary}=require("../plugin/core/changes-view");
 const Decisions=require("../plugin/core/file-decisions");
 const {planSync}=require("../plugin/core/planner");
+const P=require("../plugin/core/paths");
 
 const target={projectPath:"D:/Prod/Selects.prproj",projectName:"Selects",sequenceId:"sequence",sequenceName:"Footage"};
 const file=(name,extra={})=>({path:"D:/Media/"+name,rel:name,size:100,mtime:1,identity:name,...extra});
@@ -326,4 +327,42 @@ test("three timeouts in a row stop the scan of a link with one problem and no re
   assert.deepEqual(plan.changes.map(c=>c.kind).sort(),["new-file","scan-slow"]);
   assert.equal(plan.next.a.files.some(f=>f.itemId==="z"),true);
   assert.equal(Decisions.waits(plan.changes.find(c=>c.kind==="scan-slow")),false);
+});
+
+// ---- P2-01: the poll while the main window is open (SPEC §19, §20.3) ----
+test("with only the main window open the poll refreshes data quietly and never applies",async t=>{
+  const x=setup({settings:{mode:"AUTO"}});
+  let batch=await x.c.scan();const op=x.c.operation;
+  x.c.dialogOpen=true;x.c.canRefresh=()=>true;let emits=0,busySeen=false;x.c.onChange(()=>{emits++;busySeen||=x.c.busy;});
+  x.state.files=[wav(),file("new.wav")];
+  await poll(t,x.c);
+  assert.deepEqual(x.c.batch.changes.map(c=>P.basename(c.path)).sort(),["b.wav","new.wav"],"the new file is found");
+  assert.equal(emits,1);assert.equal(busySeen,false,"no running operation is shown");
+  assert.equal(x.c.operation,op,"the window keeps the last operation details");
+  assert.deepEqual(x.log,[],"Automatically does not apply under the window");
+  batch=x.c.batch;await poll(t,x.c);
+  assert.equal(emits,1,"an unchanged result redraws nothing");
+  assert.deepEqual(x.c.batch.changes.map(c=>c.path),batch.changes.map(c=>c.path));
+});
+test("the poll does not read while a nested dialog, a picker or an Apply holds the window",async t=>{
+  const x=setup();await x.c.scan();
+  const scan=x.c.scanner.scan.bind(x.c.scanner);let reads=0;x.c.scanner.scan=async(...a)=>{reads++;return scan(...a);};
+  x.c.dialogOpen=true;x.c.canRefresh=()=>false;
+  await poll(t,x.c);assert.equal(reads,0,"nested dialog or folder picker");
+  x.c.canRefresh=()=>true;x.c.busy=true;
+  await poll(t,x.c);assert.equal(reads,0,"Apply running");
+  x.c.busy=false;await poll(t,x.c);assert.equal(reads,1);
+});
+test("a refresh loses to an explicit scan and keeps a decision remembered meanwhile",async()=>{
+  const x=setup();x.state.files=[frag(),wav()];let batch=await x.c.scan();
+  x.c.canRefresh=()=>true;
+  // An explicit scan started during the refresh waits for it and its own result wins.
+  x.state.files=[frag(),wav(),file("c.wav")];
+  const refresh=x.c.refresh(),explicit=x.c.scan();
+  assert.equal(await refresh,false);const scanned=await explicit;assert.equal(x.c.batch,scanned);
+  // Skip answered while the refresh reads: the refreshed batch does not ask again.
+  const media=x.c.batch.changes.find(c=>c.kind==="fragmented");
+  const pending=x.c.refresh();await x.c.rememberDecisions(x.c.batch,[media],"defer");await pending;
+  assert.ok(!x.c.batch.changes.some(c=>c.kind==="fragmented"));
+  assert.equal(x.c.batch.skipped.length,1);
 });

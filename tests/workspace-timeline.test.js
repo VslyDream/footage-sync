@@ -2,9 +2,9 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {redesign}=require("../plugin/workspace-ui");
 
-function workspace(actions,selection){
+function workspace(actions,selection,changes=[{id:"file",kind:"new-file"},{id:"append",kind:"append-footage"}]){
   const draft={id:"draft",folderPath:"D:/Media",binPath:"Media"};
-  const batch={changes:[{id:"file",kind:"new-file"},{id:"append",kind:"append-footage"}]};
+  const batch={changes};
   const controller={busy:false,path:"D:/Projects/Footage.prproj",data:{links:[],ignored:[]},scan:async()=>batch};
   const titles=[];
   let complete,applyStarted=false,flows=0;
@@ -54,21 +54,44 @@ test("New link with timeline appends exits both the preview and the parent Links
   x.complete();
 });
 
-test("media-only Apply preserves the management window workflow",async()=>{
-  const x=workspace(["apply"],selection(["file"],{filesOnly:true}));
-  await x.ui.openWindow();
+// P2-02 (Premiere 25.6.2): with the timeline switched off the import waited for the window to
+// close. Every Apply now leaves the window the way a timeline Apply does (issue #1).
+const applies={
+  "timeline off: one new video":[[{id:"file",kind:"new-file"}],["file"],{}],
+  "Import files only":[undefined,["file"],{filesOnly:true}],
+  "partial selection":[[{id:"file",kind:"new-file"},{id:"other",kind:"new-file"}],["other"],{}],
+  "clip markers only":[[{id:"markers",kind:"clip-markers"}],["markers"],{}],
+  "Create bin again, then Apply":[[{id:"bin",kind:"new-folder"},{id:"file",kind:"new-file"}],["bin","file"],{}]
+};
+for(const [name,[changes,selected,options]] of Object.entries(applies)){
+  test("Changes Apply without a timeline append closes the window too: "+name,async()=>{
+    const x=workspace(["apply"],selection(selected,options),changes);
+    await x.ui.openWindow();
+    assert.ok(x.started());
+    assert.ok(x.controller.busy,"the window returned while Apply is still running");
+    assert.deepEqual(x.titles,["Footage Sync"],"the window is not reopened over the running import");
+    assert.equal(x.flows(),0);
+    await x.ui.status();
+    assert.deepEqual(x.titles,["Footage Sync","Footage Sync"],"Status still shows the progress");
+    x.complete();
+  });
+}
+
+test("New link without timeline appends returns to the editor while Apply runs",async()=>{
+  const x=workspace(["add","draft","apply"],selection(["file"],{filesOnly:true}));
+  await x.ui.openWindow("links");
+  assert.ok(x.started());
   assert.ok(x.controller.busy);
-  assert.deepEqual(x.titles,["Footage Sync","Footage Sync"]);
+  assert.deepEqual(x.titles,["Footage Sync","Add link","New link"]);
+  assert.equal(x.flows(),0);
   x.complete();
 });
 
-test("media-only New link waits for Apply before returning to Links",async()=>{
-  const x=workspace(["add","draft","apply"],selection(["file"],{filesOnly:true}));
-  const opened=x.ui.openWindow("links");
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.ok(x.started());
-  assert.deepEqual(x.titles,["Footage Sync","Add link","New link"]);
-  x.complete();
-  await opened;
-  assert.deepEqual(x.titles,["Footage Sync","Add link","New link","Footage Sync"]);
+test("Sync from the panel closes an open window before it applies",async()=>{
+  const x=workspace([],selection([]));const order=[];
+  x.controller.scan=async()=>({changes:[{id:"file",kind:"new-file"}],hasBlocking:false});
+  x.controller.apply=async()=>{order.push(x.ui.windowDialog?"open":"closed");};
+  x.ui.windowDialog={querySelector:()=>null,close(){order.push("close");x.ui.windowDialog=null;}};
+  await x.ui.sync();
+  assert.deepEqual(order,["close","closed"]);
 });
