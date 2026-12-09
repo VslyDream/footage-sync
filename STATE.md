@@ -1,6 +1,6 @@
 # Footage Sync — Development State
 
-> Current development truth, updated 2026-11-25. Product contract remains in SPEC.md; screen contract remains in docs/UI_SPEC.md.
+> Current development truth, updated 2026-12-09. Product contract remains in SPEC.md; screen contract remains in docs/UI_SPEC.md.
 
 ### MCP — deferred future vision, 2026-11-06
 
@@ -13,6 +13,24 @@
 [VALIDATED — browser rendering only] Сохранены 46 состояний pre-redesign runtime UI / 84 PNG: особенно Review с десятью футажами, warnings, MP4 Later/Import original, marker choices, sequence issues; Initial Sync, Status/progress и остальные реализованные окна. [Описание и границы](docs/UI_INVENTORY_2026-11-04.md), [локальная галерея](artifacts/ui-inventory-2026-11-04/index.html). Отдельные HTML сохраняют встроенный UI source snapshot; manifest содержит hashes. Длинные окна сняты с последовательной прокруткой. Использованы имитированные host-данные и приблизительные Spectrum widgets. Premiere при сборе не запущен; это не native acceptance/visual approval. Runtime/установка/пользовательские проекты не менялись. Node syntax и 22-module/manifest check passed. Текущий следующий UI шаг описан в Current source/Next ниже. Не реализованный UI-09 не имитировался как готовый экран.
 
 ## Current phase
+
+### Version 0.3.0 — branch `feat/v0.3`, 2026-12-09
+
+Product contract: SPEC §20. Screens: UI_SPEC (0.3.0 additions). Open checks: [docs/CHECKS.md](docs/CHECKS.md). Not merged to `main`, not released.
+
+- **Scanner.** Every disk operation has a 10 s limit; a path that did not answer is left alone with a growing pause. A failed or hung file/subfolder becomes a problem of that path (`scan-timeout` / `scan-error`), the rest of the link syncs. Three timeouts in a row stop the scan of that link with one `scan-slow` problem. `Unavailable` only when the link root itself fails. Folder-loop detection needs matching ids and matching contents.
+- **Remembered per-file decisions.** `fileDecisions` in the project sidecar, keyed by path + file version: Skip / Import original for fragmented MP4, Skip for unreadable MP4 and scan problems, Got it for marker TXT errors and missing folder date. A record is dropped only when the file is gone, changed, its link was removed, or by `Ask again`. `still being written` is a footnote only.
+- **Automatic mode.** [LOCKED 2026-12-09, SPEC §6] An unresolved fragmented MP4 or a path problem no longer holds the rest of the batch.
+- **Bin missing.** One bin lookup for planner and checkpoint: by id, then by normalized saved path when the match is unique, not used by another link and no clip of the link lies outside it; the repaired id is saved by an ordinary scan. Otherwise the link shows `Bin missing` with `Choose bin…` / `Create bin again` in Links and in Needs you.
+- **UI.** Changes: row actions (Open folder, Ignore…, Skip / Import original / Got it), `Skipped (N)` with Ask again, Copy full path. Links: expandable folder/file tree with states and `Problems only`, built from the last scan without touching the disk. Exclude: files with their own checkbox. All lists alphabetical (`core/sort.js`). Settings: Timeline switch (single source `settings.sequenceEnabled`; the toggle above Links is removed — [OPEN — proposed, not confirmed by the user]), Usage statistics, About (version, Check for updates, Report a bug). Browse failures now show a reason.
+- **Updates.** Releases list from `api.github.com`, at most daily and on opening Settings; one-time banner, then a green dot on the Links button of the Main Panel and a mark on the Settings tab; `Update Footage Sync` window with an agent prompt (Copy) and a release link. The plugin never replaces its own files.
+- **Statistics.** Counters in `plugin-data:/stats.json`; payload contract [docs/STATS_PAYLOAD.md](docs/STATS_PAYLOAD.md). Receiver: Cloudflare Worker + D1, code in `server/stats/`, deployed 2026-12-09 at `https://footage-sync-stats.roliki2222222.workers.dev` ([OPEN] the subdomain shows the owner's Cloudflare login; rename before release if wanted). The summary key lives only in the untracked `server/stats/.dev.vars`; the real database id is in the untracked `wrangler.deploy.toml`.
+- **Permissions.** Manifest adds `network` (GitHub API and the receiver), `launchProcess` (https links and folders) and `clipboard`.
+- **Checks.** 295 Node tests, syntax check of 38 JS files and manifest, browser matrix with simulated host. Installed with Premiere closed: 43/43 files match, no extras.
+- **[VALIDATED — native Premiere 25.6.2, tester part 1]** Plugin loads from `com.vsly.footage-sync_0.3.0`; Skip survives Check now, window close and Premiere restart; Skipped list, Ask again and re-asking after the file changes work; deleted bin → `Create bin again` / `Choose bin…` restore the link without duplicate clips, renamed and moved bins keep working; Open folder shows the Premiere consent and opens Explorer, a refusal is explained in the row; Browse works before and after choosing a bin and Cancel keeps the form. Evidence: `artifacts/v0.3-acceptance/part1/`. The one defect found (Skip lost when the bin went missing) is fixed and covered by tests; its native re-check is pending.
+- **[VALIDATED — live receiver]** A snapshot sent by the plugin from Premiere reached the deployed receiver (one installation in the summary).
+- **[NOT DONE]** Native checks of the Links tree, Exclude files, Timeline switch, update banner/window, statistics counters, Report a bug (tester part 2, interrupted by the Codex usage limit) and of timeline import with title and Fill Frame, marker numbers 1–8 and issues #1–4 on this build (part 3). Mac untested.
+- **Issue #5 (MOGRT title).** [VALIDATED — docs] `SequenceEditor.insertMogrtFromPath` exists from 25.6. [LIMITATION — community evidence, forum threads Feb–Jun 2026 and a bug report on 27.x] MOGRT text cannot be reliably read or written through UXP, so a dated title cannot be produced this way yet. No timing spike was run.
 
 ### Current source — issues #1–4
 
